@@ -76,6 +76,7 @@ export type MultiplayerGameState = {
   roundResult: {
     battleWinnerId?: MultiplayerPlayerId
     correctOption?: number
+    correctNumber?: number
     correctPlayerIds: MultiplayerPlayerId[]
     numericWinnerId?: MultiplayerPlayerId
     exactBonusPlayerIds: MultiplayerPlayerId[]

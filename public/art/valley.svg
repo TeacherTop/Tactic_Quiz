@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" preserveAspectRatio="none">
+ <defs>
+  <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#ff945b"/><stop offset=".35" stop-color="#ffd76b"/><stop offset=".63" stop-color="#fff3a2"/><stop offset="1" stop-color="#ff9e59"/></linearGradient>
+  <linearGradient id="grass" x2="0" y2="1"><stop stop-color="#ffcb56"/><stop offset="1" stop-color="#f58b45"/></linearGradient>
+  <path id="cloud" d="M0 64Q0 41 36 42C42-14 120-17 130 34Q175 9 189 54Q229 53 237 73Q221 90 40 85Q0 85 0 64" fill="#fffadc"/>
+  <g id="tree"><path d="M-5 5L-9-67H8L5 5" fill="#9d6044"/><path d="M0-32C-73-27-33-151 0-151S75-28 0-32" fill="#d84e32"/><path d="M-31-67Q-36-103 0-151Q17-149 25-122Q-13-129-31-67" fill="#ffa737"/></g>
+  <g id="bush" fill="#b83b2a"><circle r="49"/><circle cx="60" cy="3" r="44"/><circle cx="112" cy="19" r="28"/></g>
+ </defs>
+ <path fill="url(#sky)" d="M0 0h1200v800H0z"/>
+ <path fill="#fff8b6" opacity=".29" d="M600 315L0 90V0h50ZM600 315L255 0H415ZM600 315L555 0H665ZM600 315L801 0H950ZM600 315L1160 0H1200V124ZM600 315L1200 213V333ZM600 315L1200 452V626ZM600 315L0 530V398ZM600 315L0 285V193Z"/>
+ <use href="#cloud" x="-35" y="115"/><use href="#cloud" x="1020" y="67"/><use href="#cloud" transform="translate(840 265) scale(.6)"/><use href="#cloud" transform="translate(232 302) scale(.5)"/>
+ <path fill="#ffc16e" d="M0 345Q170 221 399 520Q567 418 734 521Q949 246 1008 345Q1111 248 1200 295V800H0"/>
+ <path fill="#f3a761" d="M0 368Q242 335 590 631Q912 372 1200 367V800H0"/>
+ <path fill="url(#grass)" stroke="#ffe98c" stroke-width="9" d="M-20 435Q240 450 620 668Q1050 417 1220 430V820H-20Z"/>
+ <use href="#tree" transform="translate(78 516) scale(1.2)"/><use href="#tree" transform="translate(145 530) scale(.72)"/><use href="#tree" transform="translate(1120 502) scale(1.33)"/>
+ <path fill="url(#grass)" stroke="#ffd266" stroke-width="10" d="M-20 550Q450 560 602 704Q1000 503 1220 547V820H-20Z"/>
+ <path fill="#ed7639" d="M0 689Q380 599 731 750Q1050 648 1200 607V800H0"/>
+ <path fill="#ffda83" d="M550 800Q818 690 548 637Q962 709 800 800"/>
+ <use href="#bush" x="0" y="750"/><use href="#bush" x="110" y="795"/><use href="#bush" x="1100" y="752"/><use href="#bush" x="1020" y="800"/>
+ <g fill="#fff6a0"><circle cx="97" cy="721" r="9"/><circle cx="119" cy="731" r="6"/><circle cx="1143" cy="712" r="8"/><circle cx="1095" cy="725" r="6"/></g>
+</svg>

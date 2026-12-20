@@ -92,8 +92,8 @@ export function ArenaGrid({ cells, activePlayer, selectableKeys, lastCapturedKey
               }}
             >
               <polygon points={pointsFor(cell)} className="arena-cell-fill" />
-              <TerrainMark x={centerFor(cell)[0]} y={centerFor(cell)[1]} botanical={cell.owner === 'alex'} />
-              {isCaptured ? <circle cx={centerFor(cell)[0]} cy={centerFor(cell)[1]} r={HEX_SIZE * 0.2} className="arena-ripple" /> : null}
+              <TerrainMark center={centerFor(cell)} color={owner?.accent} available={isAvailable}
+                captured={isCaptured} variant={Math.abs(cell.row-cell.col)%3} />
             </g>
           )
         })}

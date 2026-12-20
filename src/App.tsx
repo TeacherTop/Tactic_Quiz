@@ -1,3 +1,5 @@
+import { BadgeIcon, GameHeading } from './components/GameHeading'
+import { Character } from './components/Character'
 import { numericDuel } from '../shared/battleRules'
 import { BotGameSettings } from './components/BotGameSettings'
 import { BOT_SETTINGS_KEY, BOT_SKILL, parseBotSettings, botPlayerIds, arenaRadius, questionsForTopics, numericQuestionsForTopics, type BotSettings } from './game/botSettings'
@@ -25,10 +27,12 @@ import { useCountdown } from './hooks/useCountdown'
 import { useTelegramControls } from './hooks/useTelegramControls'
 import { ANIMATION_TIMINGS, useGameTimeline } from './hooks/useGameTimeline'
 import { connectMultiplayerSocket, createMultiplayerRoom, joinMultiplayerRoom, type MultiplayerSocket } from './multiplayer/client'
-import { getInviteRoomCode, getTelegramInviteUrl, shareTelegramInvite } from './telegram'
+import { getInviteRoomCode, shareTelegramInvite } from './telegram'
 import type { MultiplayerGameState, MultiplayerRoomSettings } from '../shared/multiplayer'
 import './styles.css'
 import './parchment.css'
+import './records.css'
+import './nova.css'
 
 type Phase = 'home' | 'expansion' | 'expansion-review' | 'expansion-capture' | 'expansion-between' | 'expansion-final' | 'battle-select' | 'battle-approach' | 'battle-result' | 'battle-warmup' | 'battle-number' | 'results'
 const MAX_BATTLE_ROUNDS = 9
@@ -750,7 +754,7 @@ export default function App() {
   const [paused, setPaused] = useState(false)
   const [announcement, setAnnouncement] = useState(true)
   const [roundResult, setRoundResult] = useState<RoundResult | null>(null)
-  const [homeScreen, setHomeScreen] = useState<'menu' | 'stats' | 'ranked' | 'friends' | 'history' | 'bot-settings'>('menu')
+  const [homeScreen, setHomeScreen] = useState<'menu' | 'stats' | 'ranked' | 'friends' | 'history' | 'bot-settings'>(() => getInviteRoomCode() ? 'friends' : 'menu')
   const recordedMatch = useRef(false)
   const { phase, match, completedRoundResult } = state
   const [botSettings, setBotSettings] = useState(readBotSettings)
@@ -769,7 +773,7 @@ export default function App() {
   const openBotSettings = () => { setBotSettings(readBotSettings()); setHomeScreen('bot-settings') }
 
   const exitGame = () => { setSettingsOpen(false); setPaused(false); dispatch({ type: 'exit' }) }
-  useTelegramControls(() => { setHomeScreen('menu'); exitGame() }, null)
+  useTelegramControls(() => { setHomeScreen('menu'); exitGame() }, null, homeScreen !== 'friends' && (phase !== 'home' || homeScreen !== 'menu'))
   const questionPhase = phase === 'expansion' || phase === 'expansion-final' || phase === 'battle-warmup' || phase === 'battle-number'
   const expansionAllAnswered = match ? allAnswered(match.expansionAnswers, match.playerIds) : false
   const completedRoundKey = completedRoundResult && phase === 'expansion-review' && match
@@ -961,8 +965,8 @@ export default function App() {
         {((phase === 'expansion' && timeline.questionVisible) || (questionPhase && phase !== 'expansion' && !announcement)) ? <motion.div key="question" className={`question-stage ${timeline.inputExiting ? 'is-exiting' : ''}`} initial={{ opacity: 0, y: 50 }} animate={{ opacity: timeline.inputExiting ? 0 : 1, y: timeline.inputExiting ? -12 : 0 }} exit={{ opacity: 0, y: -18 }} transition={{ duration: (timeline.inputExiting ? ANIMATION_TIMINGS.inputExit : ANIMATION_TIMINGS.questionEnter) / 1000 }}>
           {phase === 'expansion' && match ? <>{expansionQueuePosition >= 0 ? <p className="queue-status">Ты в очереди захвата: {expansionQueuePosition + 1}-й</p> : null}{humanQuestion(match.expansionQuestion, match.expansionAnswers, 'expansion')}{match.expansionAnswers.you !== null && !expansionAllAnswered ? <p className="timeline-status">Ожидание соперников...</p> : null}</> : null}
           {phase === 'expansion-final' && match ? match.finalParticipants.includes('you') ? <FinalRoundPanel match={match} remainingMs={remainingMs} locked={finalHumanLocked || paused} onAnswer={(value) => dispatch({ type: 'answer-final', id: 'you', value, answeredAt: performance.now() })} /> : <BotWaiting remainingMs={remainingMs} /> : null}
-          {phase === 'battle-warmup' && match && match.defender ? <><section className="panel battle-step battle-event" style={{ ['--attacker' as string]: PLAYER_BY_ID[match.attacker].accent, ['--defender' as string]: PLAYER_BY_ID[match.defender].accent }}><p className="kicker">Битва · шаг 1 из 2 · Разминка</p><h2>{PLAYER_BY_ID[match.attacker].name} атакует границу</h2><p className="hint">Защитник: {PLAYER_BY_ID[match.defender].name}. Первый вопрос решает, будет ли числовая дуэль.</p></section>{match.attacker === 'you' || match.defender === 'you' ? humanQuestion(match.warmupQuestion, match.warmupAnswers, 'warmup') : <BotWaiting remainingMs={remainingMs} />}</> : null}
-          {phase === 'battle-number' && match && match.defender ? <><section className="panel battle-step battle-event" style={{ ['--attacker' as string]: PLAYER_BY_ID[match.attacker].accent, ['--defender' as string]: PLAYER_BY_ID[match.defender].accent }}><p className="kicker">Битва · шаг 2 из 2 · Числовая дуэль</p><h2>{PLAYER_BY_ID[match.attacker].name} и {PLAYER_BY_ID[match.defender].name}: спор за соту</h2><p className="hint">Ближайшее число решает судьбу территории.</p></section>{match.attacker === 'you' || match.defender === 'you' ? <NumberDuel key={match.usedNumericQuestionIds.length} match={match} remainingMs={remainingMs} paused={paused} onAnswer={(value) => dispatch({ type: 'answer-number', id: 'you', value })} /> : <BotWaiting remainingMs={remainingMs} />}</> : null}
+          {phase === 'battle-warmup' && match && match.defender ? <><DuelLine attacker={match.attacker} defender={match.defender} />{match.attacker === 'you' || match.defender === 'you' ? humanQuestion(match.warmupQuestion, match.warmupAnswers, 'warmup') : <BotWaiting remainingMs={remainingMs} />}</> : null}
+          {phase === 'battle-number' && match && match.defender ? <><DuelLine attacker={match.attacker} defender={match.defender} />{match.attacker === 'you' || match.defender === 'you' ? <NumberDuel key={match.usedNumericQuestionIds.length} match={match} remainingMs={remainingMs} paused={paused} onAnswer={(value) => dispatch({ type: 'answer-number', id: 'you', value })} /> : <BotWaiting remainingMs={remainingMs} />}</> : null}
         </motion.div> : null}
       </AnimatePresence>
       {phase === 'expansion' && (timeline.step === 'announcing' || timeline.step === 'pre-timer') ? <TimelineOverlay><RoundAnnouncement phase={phase} match={match} /></TimelineOverlay> : null}
@@ -991,7 +995,7 @@ function MapActionBanner({ phase, match }: { phase: Phase; match: Match }) {
     const player = PLAYER_BY_ID[match.pendingCapture]
     const pendingPlayerHasTerritory = match.arena.some((cell) => cell.owner === match.pendingCapture)
     return <div className="map-action-banner" style={{ ['--accent' as string]: player.accent }}>
-      <span>{player.name.slice(0, 1)}</span>
+      <span><Character color={player.accent} /></span>
       <div><strong>{match.pendingCapture === 'you' ? 'Твой захват' : `${player.name} выбирает соту`}</strong><small>{match.pendingCapture === 'you' ? pendingPlayerHasTerritory ? 'Выбери подсвеченную соседнюю территорию' : 'Поставь первую соту в любом месте карты' : pendingPlayerHasTerritory ? 'Граница карты меняется прямо сейчас' : 'Игрок ставит первую соту на пустой карте'}</small></div>
     </div>
   }
@@ -1021,10 +1025,15 @@ function RoundAnnouncement({ phase, match }: { phase: Phase; match: Match | null
   const battle = phase.startsWith('battle')
   const numeric = phase === 'expansion-final' || phase === 'battle-number'
   const maxBattleRounds = match ? maxBattleRoundsFor(match) : MAX_BATTLE_ROUNDS
+  const title = battle ? `Раунд ${Math.min((match?.battleRound ?? 0) + 1, maxBattleRounds)} из ${maxBattleRounds}` : `Раунд ${match?.expansionRound ?? 1}`
+  return <RoundIntro title={title} subtitle={numeric ? 'Числовая дуэль' : 'Викторина'} />
+}
+
+function RoundIntro({ title, subtitle }: { title: string; subtitle: string }) {
   return <motion.section className="round-announcement" initial={{ opacity: 0, scale: 0.8, y: 18 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.96, y: -12 }} transition={{ duration: ANIMATION_TIMINGS.announcementScale / 1000 }}>
     <p className="kicker">Новый раунд</p>
-    <h2>{battle ? `Раунд ${Math.min((match?.battleRound ?? 0) + 1, maxBattleRounds)} из ${maxBattleRounds}` : `Раунд ${match?.expansionRound ?? 1}`}</h2>
-    <p>{numeric ? 'Числовая дуэль' : 'Викторина'}</p>
+    <h2>{title}</h2>
+    <p>{subtitle}</p>
     <span className="announcement-mark">✦</span>
   </motion.section>
 }
@@ -1043,36 +1052,54 @@ function PauseOverlay({ onResume }: { onResume: () => void }) {
   return <motion.div className="pause-overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}><section className="pause-card"><p className="kicker">Игра приостановлена</p><h2>Пауза</h2><p>Таймер и ответы остановлены.</p><button type="button" className="primary" onClick={onResume}>Продолжить</button></section></motion.div>
 }
 
-function answerBackground(playerIds: PlayerId[]): string {
-  if (playerIds.length === 0) return 'var(--paper-deep)'
-  const colors = playerIds.map((id) => PLAYER_BY_ID[id].accent)
-  if (colors.length === 1) return colors[0]
-  const step = 100 / colors.length
-  const stops = colors.flatMap((color, index) => [`${color} ${index * step}%`, `${color} ${(index + 1) * step}%`])
-  return `linear-gradient(to right, ${stops.join(', ')})`
-}
-
-function playersForOption(answers: Answers, optionIndex: number, participants = PLAYER_IDS): PlayerId[] {
-  return participants.filter((id) => {
-    const answer = answers[id]
-    return Number.isInteger(answer) && answer === optionIndex && Boolean(PLAYER_BY_ID[id]?.accent)
-  })
-}
+type RoundPlayer = { id: string; name: string; accent: string; answer: number | null }
+type RoundDisplay =
+  | { kind: 'quiz'; question: { category?: string; prompt: string; options: string[]; correctIndex: number } }
+  | { kind: 'numeric'; question: { answer: number } }
 
 function RoundResultOverlay({ result, humanCorrect = null }: { result: RoundResult; humanCorrect?: boolean | null }) {
+  const team = (result.participants ?? PLAYER_IDS).map(id => ({ ...PLAYER_BY_ID[id], answer: result.answers[id] }))
+  return <RoundReveal result={result} team={team} humanCorrect={humanCorrect} />
+}
+
+function RoundReveal({ result, team, humanCorrect }: { result: RoundDisplay; team: RoundPlayer[]; humanCorrect: boolean | null }) {
   if (result.kind === 'quiz') {
     const correctIndex = result.question.correctIndex
-    return <motion.div className="round-result-overlay" initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -18 }} transition={{ duration: ANIMATION_TIMINGS.resultReveal / 1000 }}><section className="round-result-card"><p className="kicker">Результаты викторины · {result.question.category ?? 'Общие знания'}</p><h2 className="question-text">{result.question.prompt}</h2><div className="result-options">{result.question.options.map((option, index) => { const players = playersForOption(result.answers, index, result.participants); return <motion.div key={option} className={`result-option ${index === correctIndex ? 'is-correct is-gold-correct' : ''}`} style={{ background: answerBackground(players) }} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: ANIMATION_TIMINGS.minTransition / 1000, delay: index * 0.04 }}><strong>{['А', 'Б', 'В', 'Г'][index]}</strong><span>{option}</span></motion.div> })}</div>{humanCorrect !== null ? <motion.p className={`answer-verdict ${humanCorrect ? 'is-correct' : 'is-wrong'}`} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: ANIMATION_TIMINGS.minTransition / 1000 }}> {humanCorrect ? 'Правильно!' : 'Неправильно'} </motion.p> : null}</section></motion.div>
+    return <motion.div className="round-result-overlay" initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -18 }} transition={{ duration: ANIMATION_TIMINGS.resultReveal / 1000 }}>
+      <section className="round-result-card">
+        <div className="round-heading">
+          <BadgeIcon kind="accuracy" />
+          <span>{result.question.category ?? 'Общие знания'}</span>
+          {humanCorrect !== null && <strong className={humanCorrect ? 'hit' : 'miss'}>{humanCorrect ? 'Верно!' : 'Неверно'}</strong>}
+        </div>
+        <h2 className="question-text">{result.question.prompt}</h2>
+        <div className="result-options">
+          {result.question.options.map((option, index) => {
+            const players = team.filter(player => player.answer === index)
+            return <motion.div key={index} className={`result-option ${index === correctIndex ? 'is-correct' : ''}`}
+              initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: ANIMATION_TIMINGS.minTransition / 1000, delay: index * 0.04 }}>
+              <strong>{['А', 'Б', 'В', 'Г'][index]}</strong>
+              <span>{option}</span>
+              <div className="answer-team">
+                {players.map(player => <span key={player.id} role="img" aria-label={player.name}>
+                  <Character color={player.accent} />
+                </span>)}
+              </div>
+            </motion.div>
+          })}
+        </div>
+      </section>
+    </motion.div>
   }
-  const participants = result.participants ?? PLAYER_IDS
-  const rows = participants
-    .map((id) => {
-      const value = result.answers[id]
+  const rows = team
+    .map(player => {
+      const value = player.answer
       const distance = value === null ? null : Math.abs(value - result.question.answer)
-      return { id, value, distance, exact: value !== null && isExactNumericHit(value, result.question.answer) }
+      return { ...player, value, distance, exact: value !== null && isExactNumericHit(value, result.question.answer) }
     })
     .sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity))
-  return <motion.div className="round-result-overlay" initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }}><section className="round-result-card"><p className="kicker">Результаты числовой дуэли</p><h2>Правильный ответ: {result.question.answer}</h2><div className="numeric-result-cards">{rows.map((row, index) => <article key={row.id} className={`numeric-result-card ${index === 0 ? 'is-winner' : ''} ${row.exact ? 'has-exact-bonus' : ''}`} style={{ ['--accent' as string]: PLAYER_BY_ID[row.id].accent }}><strong>{PLAYER_BY_ID[row.id].name}</strong><span>{row.value === null ? 'нет ответа' : row.value}</span><small>{row.distance === null ? '—' : `Отклонение: ${row.value! - result.question.answer > 0 ? '+' : ''}${row.value! - result.question.answer}`}</small>{row.exact ? <em>Бонус за точный ответ: +5</em> : null}</article>)}</div></section></motion.div>
+  return <motion.div className="round-result-overlay" initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }}><section className="round-result-card"><div className="round-heading"><BadgeIcon kind="accuracy"/>Числовая дуэль</div><h2>Правильный ответ: {result.question.answer}</h2><div className="numeric-result-cards">{rows.map((row, index) => <article key={row.id} className={`numeric-result-card ${index === 0 ? 'is-winner' : ''} ${row.exact ? 'has-exact-bonus' : ''}`} style={{ ['--accent' as string]: row.accent }}><Character color={row.accent}/><strong>{row.name}</strong><span>{row.value === null ? 'нет ответа' : row.value}</span><small>{row.distance === null ? '—' : `Отклонение: ${row.value! - result.question.answer > 0 ? '+' : ''}${row.value! - result.question.answer}`}</small>{row.exact ? <em>Бонус за точный ответ: +5</em> : null}</article>)}</div></section></motion.div>
 }
 
 function TurnIndicator({ activePlayer, playerIds }: { activePlayer: PlayerId | null; playerIds: PlayerId[] }) {
@@ -1084,14 +1111,52 @@ function TurnIndicator({ activePlayer, playerIds }: { activePlayer: PlayerId | n
   </div>
 }
 
-function QuestionPanel({ question, remainingMs, locked, selected, result, onChoose }: { question: QuizQuestion; remainingMs: number; locked: boolean; selected: number | null; result: boolean | null; onChoose: (pick: number) => void }) {
-  return <section className="panel question-card"><p className="kicker">Общий вопрос · {question.category ?? 'Общие знания'}</p><h2 className="question-text">{question.prompt}</h2><TimerRing remainingMs={remainingMs} totalMs={QUIZ_TIME_MS} /><div className="options">{question.options.map((option, index) => <motion.button key={option} type="button" className={`option ${selected === index ? 'is-selected' : ''}`} style={{ ['--answer-color' as string]: PLAYER_BY_ID.you.accent }} disabled={locked} whileTap={{ scale: 0.95 }} transition={{ duration: ANIMATION_TIMINGS.answerPress / 1000 }} onClick={() => onChoose(index)}><span className="opt-key">{['А', 'Б', 'В', 'Г'][index]}</span>{option}</motion.button>)}</div>{result !== null ? <p className={`answer-verdict ${result ? 'is-correct' : 'is-wrong'}`}>{result ? 'Правильно!' : 'Неправильно'}</p> : null}<p className="hint">{locked ? 'Ответ принят. Ждём остальных игроков.' : `На ответ есть ${Math.round(QUIZ_TIME_MS / 1000)} секунд.`}</p></section>
+function DuelLine({ attacker, defender }: { attacker: PlayerId; defender: PlayerId }) {
+  return <DuelPair from={PLAYER_BY_ID[attacker]} to={PLAYER_BY_ID[defender]} />
+}
+
+type DuelPlayer = { name: string; accent: string }
+function DuelPair({ from, to }: { from: DuelPlayer; to: DuelPlayer }) {
+  return <div className="duel-line">
+    <Character color={from.accent} />
+    <span>{from.name}</span>
+    <svg viewBox="0 0 32 24" width="32" height="24" role="img" aria-label="атакует">
+      <path d="M2 8h15V3l13 9-13 9v-5H2z" fill="#fff6c1" stroke="#923817" strokeWidth="2" strokeLinejoin="round" />
+    </svg>
+    <span>{to.name}</span>
+    <Character color={to.accent} />
+  </div>
+}
+
+function QuestionPanel({ question, remainingMs, locked, selected, result, onChoose, hint }: { hint?: string; question: Pick<QuizQuestion, 'category' | 'prompt'> & { options: string[] }; remainingMs: number; locked: boolean; selected: number | null; result: boolean | null; onChoose: (pick: number) => void }) {
+  return <section className="panel question-card"><p className="kicker">Общий вопрос · {question.category ?? 'Общие знания'}</p><h2 className="question-text">{question.prompt}</h2><TimerRing remainingMs={remainingMs} totalMs={QUIZ_TIME_MS} /><div className="options">{question.options.map((option, index) => <motion.button key={option} type="button" className={`option ${selected === index ? 'is-selected' : ''}`} style={{ ['--answer-color' as string]: PLAYER_BY_ID.you.accent }} disabled={locked} whileTap={{ scale: 0.95 }} transition={{ duration: ANIMATION_TIMINGS.answerPress / 1000 }} onClick={() => onChoose(index)}><span className="opt-key">{['А', 'Б', 'В', 'Г'][index]}</span>{option}</motion.button>)}</div>{result !== null ? <p className={`answer-verdict ${result ? 'is-correct' : 'is-wrong'}`}>{result ? 'Правильно!' : 'Неправильно'}</p> : null}<p className="hint">{hint ?? (locked ? 'Ответ принят. Ждём остальных игроков.' : `На ответ есть ${Math.round(QUIZ_TIME_MS / 1000)} секунд.`)}</p></section>
 }
 
 function NumberDuel({ match, remainingMs, paused, onAnswer }: { match: Match; remainingMs: number; paused: boolean; onAnswer: (value: number | null) => void }) {
-  const [value, setValue] = useState('')
   const [locked, setLocked] = useState(false)
-  return <section className="panel question-card"><p className="kicker">Числовая дуэль · {match.numericQuestion.category ?? 'Общие знания'}</p><h2 className="question-text">{match.numericQuestion.prompt}</h2><TimerRing remainingMs={remainingMs} totalMs={QUIZ_TIME_MS} /><form className="guess-form" onSubmit={(event) => { event.preventDefault(); const parsed = Number(value.replace(',', '.')); if (locked || paused || remainingMs <= 0 || !value.trim() || !Number.isFinite(parsed)) return; setLocked(true); onAnswer(parsed) }}><input value={value} onChange={(event) => setValue(event.target.value)} disabled={locked || paused} inputMode="decimal" placeholder="Твоё число" aria-label="Числовой ответ" /><button type="submit" disabled={locked || paused || !value.trim() || remainingMs <= 0}>{locked ? 'Принято' : 'Ответить'}</button></form><p className="hint">Сравнивается только абсолютное отклонение, без бонуса за скорость.</p></section>
+  return <NumberPanel question={match.numericQuestion} remainingMs={remainingMs} disabled={paused || locked} answered={locked}
+    onAnswer={value => { setLocked(true); onAnswer(value) }} />
+}
+
+function NumberPanel({ question, remainingMs, disabled, answered, onAnswer, watching }: {
+  question: Pick<NumericQuestion, 'category' | 'prompt'>; remainingMs: number; disabled: boolean
+  answered: boolean; onAnswer: (value: number) => void; watching?: boolean
+}) {
+  const [value, setValue] = useState('')
+  return <section className="panel question-card">
+    <p className="kicker">{question.category === 'Числовая дуэль' ? question.category : `Числовая дуэль · ${question.category ?? 'Общие знания'}`}</p>
+    <h2 className="question-text">{question.prompt}</h2>
+    <TimerRing remainingMs={remainingMs} totalMs={QUIZ_TIME_MS} />
+    <form className="guess-form" onSubmit={event => {
+      event.preventDefault()
+      const parsed = Number(value.replace(',', '.'))
+      if (!disabled && remainingMs > 0 && value.trim() && Number.isFinite(parsed)) onAnswer(parsed)
+    }}>
+      <input value={value} onChange={event => setValue(event.target.value)} disabled={disabled} inputMode="decimal" placeholder="Твоё число" aria-label="Числовой ответ" />
+      <button type="submit" disabled={disabled || !value.trim() || remainingMs <= 0}>{answered ? 'Принято' : 'Ответить'}</button>
+    </form>
+    <p className="hint">{watching ? 'Ты наблюдаешь за дуэлью.' : 'Побеждает ближайший ответ. Скорость не учитывается.'}</p>
+  </section>
 }
 
 function FinalRoundPanel({ match, remainingMs, locked, onAnswer }: { match: Match; remainingMs: number; locked: boolean; onAnswer: (value: number | null) => void }) {
@@ -1149,80 +1214,82 @@ function FinalResultsScreen({ players, onMenu }: { players: FinalResultPlayer[];
     if (rightAccuracy !== leftAccuracy) return rightAccuracy - leftAccuracy
     return right.hexCount - left.hexCount
   })
-  return <motion.section className="final-results-screen" initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}>
-    <ConfettiBurst />
-    <p className="results-kicker">Матч завершён</p>
-    <h2>РЕЗУЛЬТАТЫ МАТЧА</h2>
-    <p className="results-subtitle">Итоговый счёт, точность и контроль территории</p>
-    <div className="winner-podium">
-      {ordered.map((player, index) => {
-        const accuracy = mcAccuracy(player)
-        const reason = tieReason(player, ordered[index - 1])
-        return <motion.article key={player.playerId} className={`podium-card place-${index + 1}`} style={{ ['--accent' as string]: player.color }} initial={{ opacity: 0, y: 30, scale: 0.95 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={{ duration: 0.5, delay: index * 0.2 }}>
-          <div className="podium-rank" aria-label={`${index + 1} место`}><span>{String(index + 1).padStart(2, '0')}</span><small>МЕСТО</small></div>
-          <header className="podium-player">
-            <span className="podium-avatar" aria-hidden="true">{player.name.slice(0, 1)}</span>
-            <div>
-              <strong>{player.name}</strong>
-              {reason ? <small>{reason === 'accuracy' ? 'По точности' : 'По территориям'}</small> : null}
-            </div>
-          </header>
-          <div className="podium-score"><AnimatedNumber value={player.totalScore} /><span>ОЧКИ</span></div>
-          <motion.p className="podium-stat" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.3, delay: 0.8 + index * 0.2 }}>Точность ответов: {accuracy === null ? '—' : `${accuracy}%`}</motion.p>
-          <p className="podium-territory">Захвачено территорий: {player.hexCount}</p>
-        </motion.article>
-      })}
-    </div>
-    <button type="button" className="wood-plaque plaque-red final-menu-button" onClick={onMenu}>Выйти в меню</button>
+  return <motion.section className="final-results-screen records-results" initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }}>
+    <h2 className="finish-title">Результаты матча</h2>
+    {ordered[0] ? <div className="match-winner"><Character color={ordered[0].color}/><div><span className="records-eyebrow"><BadgeIcon kind="wins"/> Победитель</span><h3>{ordered[0].name}</h3></div><div className="winner-total"><AnimatedNumber value={ordered[0].totalScore} /><small>очков</small></div></div> : null}
+    <div className="standings"><div className="standings-labels"><span>Место / игрок</span><span>Очки</span><span>Точность</span><span>Территории</span></div>
+      {ordered.map((player, index) => <div className={`standing-row ${index === 0 ? 'is-first' : ''}`} key={player.playerId}>
+        <div className="standing-player"><span className="standing-rank">{index + 1}</span><Character color={player.color}/><div><strong>{player.name}</strong>{tieReason(player, ordered[index - 1]) ? <small>{tieReason(player, ordered[index - 1]) === 'accuracy' ? 'Место определено точностью' : 'Место определено территориями'}</small> : null}</div></div>
+        <div><b>{player.totalScore}</b><small className="mobile-metric">Очки</small></div><div><b>{mcAccuracy(player) === null ? '—' : `${mcAccuracy(player)}%`}</b><small>{player.mcCorrect} из {player.mcTotal} верно</small></div><div><b>{player.hexCount}</b><small className="mobile-metric">Территории</small></div>
+      </div>)}
+    </div><p className="records-note">При равных очках решает точность, затем число территорий.</p>
+    <button type="button" className="wood-plaque plaque-red final-menu-button" onClick={onMenu}>В главное меню</button>
   </motion.section>
 }
 
-function ConfettiBurst() {
-  return <div className="confetti-burst" aria-hidden="true">
-    {Array.from({ length: 18 }, (_, index) => <i key={index} style={{ ['--x' as string]: `${(index % 6) * 18 - 45}px`, ['--delay' as string]: `${index * 0.055}s` }} />)}
-  </div>
+function StatsScreen({ stats, onBack, onHistory }: { stats: PveStats; onBack: () => void; onHistory: () => void }) {
+  const accuracy = stats.mcAnswered ? Math.round(stats.mcCorrect / stats.mcAnswered * 100) : null
+  const winRate = stats.games ? Math.round(stats.wins / stats.games * 100) : null
+  const metrics = [
+    { icon: 'games', label: 'Матчи', value: stats.games },
+    { icon: 'wins', label: 'Победы', value: stats.wins },
+    { icon: 'rate', label: 'Доля побед', value: winRate === null ? '—' : `${winRate}%` },
+    { icon: 'accuracy', label: 'Точность', value: accuracy === null ? '—' : `${accuracy}%` },
+  ] as const
+  return <section className="stats-screen records-screen">
+    <GameHeading title="Моя статистика" onBack={onBack} />
+    <div className="record-metrics">
+      {metrics.map(({ icon, label, value }) => <div key={icon}>
+        <BadgeIcon kind={icon}/><span>{label}</span><strong>{value}</strong>
+      </div>)}
+    </div>
+    <div className="record-panels">
+      <section className="record-panel">
+        <h3>Вопросы с вариантами</h3>
+        <div className="accuracy-meter" role="img" aria-label={accuracy === null ? 'Пока нет ответов' : `Точность ${accuracy}%`}><i style={{ width: `${accuracy ?? 0}%` }} /></div>
+        <StatsColumn rows={[[ 'Правильных', String(stats.mcCorrect)], ['Всего ответов', String(stats.mcAnswered)]]} />
+      </section>
+      <section className="record-panel">
+        <h3>Числовые дуэли</h3>
+        <StatsColumn rows={[[ 'Всего ответов', String(stats.numericAnswered)], ['Среднее отклонение', stats.numericAnswered ? (stats.numericDeviationTotal / stats.numericAnswered).toFixed(1) : '—']]} />
+        <p className="records-note">Средняя разница с верным числом по модулю. Единицы измерения в вопросах могут отличаться.</p>
+      </section>
+    </div>
+    <button className="record-history-link" type="button" onClick={onHistory}>
+      <span><strong>История игр</strong><small>Счёт и соперники по матчам</small></span><span aria-hidden="true">→</span>
+    </button>
+    <p className="records-note">{!stats.games ? 'Заверши первую игру с ботами, чтобы увидеть результаты.' : 'Учтены только игры с ботами на этом устройстве.'}</p>
+  </section>
 }
 
-function StatsScreen({ stats, onBack, onHistory }: { stats: PveStats; onBack: () => void; onHistory: () => void }) {
-  const mcAccuracy = stats.mcAnswered ? Math.round((stats.mcCorrect / stats.mcAnswered) * 100) : null
-  const numericAccuracy = stats.numericAnswered ? Math.max(0, Math.round(100 - (stats.numericDeviationTotal / stats.numericAnswered))) : null
-  const winRate = stats.games ? Math.round((stats.wins / stats.games) * 100) : 0
-  return <section className="stats-screen">
-    <button type="button" className="stats-back" onClick={onBack}>← Главное меню</button>
-    <header className="stats-title"><p className="menu-eyebrow">Летопись сражений</p><h2>МОЯ СТАТИСТИКА</h2><div className="title-rule" aria-hidden="true"><i /><b /><i /></div><button type="button" className="wood-plaque stats-history-button plaque-light" onClick={onHistory}>ИСТОРИЯ ИГР</button></header>
-    <section className="stats-hero">
-      <div><p className="stats-block-kicker">Текущая кампания PvE</p><strong>{stats.games}</strong><span>сыграно партий</span></div>
-      <div><strong>{stats.wins}</strong><span>побед</span></div>
-      <div><strong>{winRate}%</strong><span>винрейт</span></div>
-      <div><strong>{mcAccuracy === null ? '—' : `${mcAccuracy}%`}</strong><span>точность</span></div>
-    </section>
-    <div className="stats-dashboard">
-      <section className="stats-block stats-pve"><p className="stats-block-kicker">Активный режим · Игра с ботами</p><div className="stats-columns"><StatsColumn title="Дуэль · 1 бот" rows={[['Игр', String(stats.games)], ['Побед', String(stats.wins)], ['% правильных MC', mcAccuracy === null ? '0%' : `${mcAccuracy}%`]]} /><StatsColumn title="Троица · 2 бота" rows={[['1-е места', String(stats.wins)], ['Всего игр', String(stats.games)], ['Точность числовых', numericAccuracy === null ? '—' : `${numericAccuracy}%`]]} /></div></section>
-      <section className="stats-block stats-pvp"><p className="stats-block-kicker">Раздел · Рейтинговые игры</p><div className="stats-columns"><StatsColumn title="Дуэль · 1v1" rows={[['Побед', '0'], ['Поражений', '0'], ['% правильных MC', '0%']]} /><StatsColumn title="Троица · 1v1v1" rows={[['1-е места', '0'], ['2-е места', '0'], ['3-е места', '0'], ['% правильных MC', '0%']]} /></div><p className="stats-empty-note">Рейтинговый режим пока не подключён</p></section>
-      <section className="stats-block stats-friends"><p className="stats-block-kicker">Раздел · Игра с друзьями</p><div className="stats-columns"><StatsColumn title="Дуэль · 1v1" rows={[['Побед', '0'], ['Поражений', '0'], ['% правильных MC', '0%']]} /><StatsColumn title="Троица · 1v1v1" rows={[['1-е места', '0'], ['2-е места', '0'], ['3-е места', '0'], ['% правильных MC', '0%']]} /></div><p className="stats-empty-note">Статистика игр с друзьями появится после первых завершённых матчей</p></section>
-    </div>
-    <p className="menu-version">Данные хранятся на этом устройстве · v1.0</p>
-  </section>
+function PartyFaces({ count = 3 }: { count?: number }) {
+  return <div className="party-faces" aria-hidden="true">
+    {PLAYERS.slice(0, count).map(player => <Character key={player.id} color={player.accent} />)}
+  </div>
 }
 
 function RankedScreen({ onBack }: { onBack: () => void }) {
   const [notice, setNotice] = useState('')
-  const showNotice = (label: string) => setNotice(`${label}: скоро будет доступно`)
-  return <section className="ranked-screen">
-    <button type="button" className="stats-back" onClick={onBack}>← Главное меню</button>
-    <header className="stats-title"><p className="menu-eyebrow">Летопись соперников</p><h2>РЕЙТИНГОВАЯ ИГРА</h2><div className="title-rule" aria-hidden="true"><i /><b /><i /></div></header>
-    <div className="ranked-actions">
-      <button type="button" className="wood-plaque plaque-red" onClick={() => showNotice('Игра втроём')}><span>ИГРАТЬ ВТРОЕМ</span><small>1V1V1 · СКОРО</small></button>
-      <button type="button" className="wood-plaque plaque-light" onClick={() => showNotice('Дуэль')}><span>ДУЭЛЬ</span><small>1V1 · СКОРО</small></button>
+  return <section className="party-screen league">
+    <GameHeading title="Рейтинговая игра" onBack={onBack} />
+    <div className="party-content">
+      <div className="league-fox" aria-hidden="true" />
+      {([['Игра втроём', 3], ['Дуэль', 2]] as const).map(([label, count]) =>
+        <button key={label} type="button" className="league-mode" onClick={() => setNotice(`Режим «${label}» пока недоступен.`)}>
+          <PartyFaces count={count} />
+          <span>{label}<small>{count === 3 ? 'Каждый за себя' : 'Один на один'}</small></span>
+          <b>Скоро</b>
+        </button>
+      )}
+      <p className="party-notice" role="status">{notice}</p>
     </div>
-    {notice ? <p className="ranked-notice">{notice}</p> : null}
   </section>
 }
 
 function BotBattleMap({ match, phase, onChoose }: { match: Match; phase: Phase; onChoose: (row: number, col: number) => void }) {
   const captured = match.target && match.arena.find(cell => cell.row === match.target!.row && cell.col === match.target!.col)?.owner === match.attacker
   return <>
-    <OnlineArenaGrid viewerPlayerId="you" onChoose={onChoose} state={{
+    <OnlineArenaGrid capturedKey={phase === 'battle-select' ? match.lastCapturedKey : null} viewerPlayerId="you" onChoose={onChoose} state={{
       phase: phase === 'battle-approach' ? 'battle-approach' : phase === 'battle-result' ? 'battle-result' : 'battle-select',
       battleRound: match.battleRound,
       arena: match.arena.map(cell => ({ row: cell.row, col: cell.col, ownerId: cell.owner })),
@@ -1236,9 +1303,15 @@ function BotBattleMap({ match, phase, onChoose }: { match: Match; phase: Phase; 
   </>
 }
 
+const teamPalette = new Map(['#b55239', '#6f8d32', '#58758f'].map((color, i) => [color, PLAYERS[i].accent]))
+
 function FriendsScreen({ onBack }: { onBack: () => void }) {
   const [roomCode, setRoomCode] = useState(() => getInviteRoomCode())
-  const [state, setState] = useState<MultiplayerGameState | null>(null)
+  const [room, setState] = useState<MultiplayerGameState | null>(null)
+  // Keep the server's team identifiers stable for existing rooms and substitute bots.
+  const state = room && { ...room, players: room.players.map(player => ({
+    ...player, color: teamPalette.get(player.color) ?? player.color,
+  })) }
   const [viewerPlayerId, setViewerPlayerId] = useState<string | null>(null)
   const [notice, setNotice] = useState('')
   const [socket, setSocket] = useState<MultiplayerSocket | null>(null)
@@ -1267,7 +1340,7 @@ function FriendsScreen({ onBack }: { onBack: () => void }) {
       setState(response.state)
       setViewerPlayerId(response.playerId)
       setRoomCode(response.roomCode)
-      setNotice(`Комната ${response.roomCode} создана. Настрой матч и отправь код друзьям.`)
+      setNotice('')
     } catch (error) {
       setNotice(error instanceof Error ? error.message : 'Не удалось создать комнату')
     }
@@ -1278,7 +1351,7 @@ function FriendsScreen({ onBack }: { onBack: () => void }) {
       const response = await joinMultiplayerRoom(roomCode)
       setState(response.state)
       setViewerPlayerId(response.playerId)
-      setNotice(`Ты вошёл в комнату ${response.state.roomCode}. Ждём создателя.`)
+      setNotice('')
     } catch (error) {
       setNotice(error instanceof Error ? error.message : 'Не удалось войти в комнату')
     }
@@ -1287,7 +1360,7 @@ function FriendsScreen({ onBack }: { onBack: () => void }) {
   const updateSettings = (settings: MultiplayerRoomSettings) => {
     if (!socket || !state || !isHost) return
     socket.emit('room_settings_updated', { roomId: state.roomId, settings }, (response) => {
-      setNotice(response.ok ? 'Настройки комнаты обновлены' : response.error)
+      setNotice(response.ok ? '' : response.error)
     })
   }
 
@@ -1311,53 +1384,71 @@ function FriendsScreen({ onBack }: { onBack: () => void }) {
     })
   }
 
-  return <section className="ranked-screen friends-screen">
-    <button type="button" className="stats-back" onClick={onBack}>← Главное меню</button>
-    <header className="stats-title"><p className="menu-eyebrow">Сражение за одним столом</p><h2>ИГРА С ДРУЗЬЯМИ</h2><div className="title-rule" aria-hidden="true"><i /><b /><i /></div></header>
-    {!state ? <div className="friends-room-card">
-      <p className="stats-block-kicker">Комната по коду</p>
-      <button type="button" className="wood-plaque plaque-red friends-create" onClick={createRoom}><span>Создать комнату</span><small>Настройки и старт будут только у создателя</small></button>
-      <label className="room-code-field">
-        <span>Код комнаты</span>
-        <input value={roomCode} onChange={(event) => setRoomCode(event.target.value.replace(/\D/g, '').slice(0, 6))} inputMode="numeric" placeholder="000000" />
-      </label>
-      <button type="button" className="wood-plaque plaque-light friends-join" disabled={roomCode.length !== 6} onClick={joinRoom}><span>Войти по коду</span><small>{roomCode.length === 6 ? 'Подключиться к партии' : 'Введите 6 цифр'}</small></button>
-      {currentRoomCode ? <button type="button" className="wood-plaque plaque-light friends-invite" onClick={() => { shareTelegramInvite(currentRoomCode); setNotice(`Ссылка-приглашение готова: ${getTelegramInviteUrl(currentRoomCode)}`) }}><span>Пригласить друга</span><small>Через Telegram</small></button> : null}
-    </div> : null}
-    {state?.status === 'waiting' ? <div className="online-room-panel friends-lobby-panel">
-      <p className="menu-eyebrow">Комната {state.roomCode}</p>
-      <button type="button" className="friends-share" onClick={() => shareTelegramInvite(state.roomCode)}>Пригласить друга ↗</button>
-      <h3>{isHost ? 'Ты создатель комнаты' : 'Ждём создателя комнаты'}</h3>
-      <div className="online-player-list">
-        {humanPlayers.map((player) => <span key={player.id} className={player.id === state.hostPlayerId ? 'is-host' : ''} style={{ borderColor: player.color, color: player.color }}>{player.name}{player.id === state.hostPlayerId ? ' · создатель' : ''} · {player.status === 'connected' ? 'в комнате' : 'нет связи'}</span>)}
+  if (state && (state.status === 'playing' || state.status === 'finished')) {
+    return <OnlineGameView state={state} socket={socket} viewerPlayerId={viewerPlayerId} onBack={onBack} />
+  }
+
+  return <section className="party-screen">
+    <GameHeading title={state ? 'Лобби' : 'С друзьями'} onBack={onBack} />
+    {!state ? <div className="party-content">
+      <div className="party-card create-card">
+        <PartyFaces />
+        <h3>Своя игра</h3>
+        <p>Выбери карту и темы, затем пригласи друзей.</p>
+        <button type="button" className="primary" onClick={createRoom}>Создать комнату</button>
       </div>
-      {state.status === 'waiting' ? <div className="friends-settings-panel">
-        <div className="friends-settings-summary">
-          <span>{state.settings.maxPlayers === 2 ? 'Дуэль' : 'Трое игроков'}</span>
-          <span>{state.settings.arenaRadius === 1 ? '7 сот' : state.settings.arenaRadius === 3 ? '37 сот' : '19 сот'}</span>
-          <span>{state.settings.categories.length ? `${state.settings.categories.length} тем` : 'Все темы'}</span>
+      <form className="party-card join-card" onSubmit={event => {
+        event.preventDefault()
+        if (roomCode.length === 6) void joinRoom()
+      }}>
+        <label htmlFor="party-code">Код комнаты</label>
+        <input id="party-code" value={roomCode} onChange={event => setRoomCode(event.target.value.replace(/\D/g, '').slice(0, 6))} inputMode="numeric" placeholder="000000" />
+        <button className="party-blue" type="submit" disabled={roomCode.length !== 6}>Войти по коду</button>
+      </form>
+    </div> : <div className="party-content lobby">
+      <div className="party-card">
+        <div className="invite-row">
+          <div><small>Код комнаты</small><strong>{state.roomCode}</strong></div>
+          <button type="button" className="party-blue" onClick={() => shareTelegramInvite(state.roomCode)}>Пригласить друга ↗</button>
         </div>
+        <div className="party-seats">
+          {humanPlayers.map(player => <div key={player.id} className="party-seat" style={{ ['--seat' as string]: player.color }}>
+            <Character color={player.color} />
+            <strong>{player.name}</strong>
+            <small>{player.status !== 'connected' ? 'Нет связи' : player.id === state.hostPlayerId ? 'Ведущий' : 'В комнате'}</small>
+          </div>)}
+          {Array.from({ length: Math.max(0, state.settings.maxPlayers - humanPlayers.length) }, (_, index) =>
+            <div className="party-seat vacant" key={index}><b aria-hidden="true">?</b><small>Ждём игрока</small></div>)}
+        </div>
+      </div>
+      <div className="party-card lobby-options">
+        <h3>Настройки матча</h3>
+        {!isHost && <div className="guest-settings">
+          <span>{state.settings.maxPlayers === 2 ? 'Дуэль' : 'Трое игроков'}</span>
+          <span>{[0, 7, 19, 37][state.settings.arenaRadius]} сот</span>
+          <span>{state.settings.categories.length ? state.settings.categories.join(', ') : 'Все темы'}</span>
+        </div>}
         {isHost ? <>
           <div className="friends-setting-row">
             <p>Формат</p>
-            <button type="button" className={state.settings.maxPlayers === 2 ? 'is-selected' : ''} onClick={() => patchSettings({ maxPlayers: 2 })}>1 на 1</button>
-            <button type="button" className={state.settings.maxPlayers === 3 ? 'is-selected' : ''} onClick={() => patchSettings({ maxPlayers: 3 })}>Трое</button>
+            <button type="button" aria-pressed={state.settings.maxPlayers === 2} className={state.settings.maxPlayers === 2 ? 'is-selected' : ''} onClick={() => patchSettings({ maxPlayers: 2 })}>1 на 1</button>
+            <button type="button" aria-pressed={state.settings.maxPlayers === 3} className={state.settings.maxPlayers === 3 ? 'is-selected' : ''} onClick={() => patchSettings({ maxPlayers: 3 })}>Трое</button>
           </div>
           <div className="friends-setting-row">
             <p>Карта</p>
-            <button type="button" className={state.settings.arenaRadius === 1 ? 'is-selected' : ''} onClick={() => patchSettings({ arenaRadius: 1 })}>Быстрая · 7 сот</button>
-            <button type="button" className={state.settings.arenaRadius === 2 ? 'is-selected' : ''} onClick={() => patchSettings({ arenaRadius: 2 })}>Классика · 19 сот</button>
-            <button type="button" className={state.settings.arenaRadius === 3 ? 'is-selected' : ''} onClick={() => patchSettings({ arenaRadius: 3 })}>Большая · 37 сот</button>
+            <button type="button" aria-pressed={state.settings.arenaRadius === 1} className={state.settings.arenaRadius === 1 ? 'is-selected' : ''} onClick={() => patchSettings({ arenaRadius: 1 })}>7 сот</button>
+            <button type="button" aria-pressed={state.settings.arenaRadius === 2} className={state.settings.arenaRadius === 2 ? 'is-selected' : ''} onClick={() => patchSettings({ arenaRadius: 2 })}>19 сот</button>
+            <button type="button" aria-pressed={state.settings.arenaRadius === 3} className={state.settings.arenaRadius === 3 ? 'is-selected' : ''} onClick={() => patchSettings({ arenaRadius: 3 })}>37 сот</button>
           </div>
           <details className="friends-topics"><summary>Темы вопросов · {state.settings.categories.length || 'все'}</summary><div className="friends-category-grid" aria-label="Темы комнаты">
-            {categoryOptions.map((category) => <button key={category} type="button" className={state.settings.categories.includes(category) ? 'is-selected' : ''} onClick={() => toggleCategory(category)}>{category}</button>)}
+            {categoryOptions.map((category) => <button key={category} type="button" aria-pressed={state.settings.categories.includes(category)} className={state.settings.categories.includes(category) ? 'is-selected' : ''} onClick={() => toggleCategory(category)}>{category}</button>)}
           </div></details>
-          <button type="button" className="wood-plaque plaque-red friends-start" disabled={!canStart} onClick={startGame}><span>Начать игру</span><small>{canStart ? 'Все готовы — открываем первый вопрос' : 'Нужно минимум два игрока'}</small></button>
-        </> : <p className="friends-wait-note">Настройки выбирает создатель. Когда он нажмёт старт, матч начнётся у всех игроков одновременно.</p>}
-      </div> : null}
-    </div> : null}
-    {state && (state.status === 'playing' || state.status === 'finished') ? <OnlineGameView state={state} socket={socket} viewerPlayerId={viewerPlayerId} /> : null}
-    {notice && state?.status !== 'playing' ? <p className="ranked-notice">{notice}</p> : null}
+          <button type="button" className="primary" disabled={!canStart} onClick={startGame}>Начать игру</button>
+          {!canStart && <p>Для старта нужен ещё один игрок.</p>}
+        </> : <p>Ведущий выбирает настройки и запускает матч.</p>}
+      </div>
+    </div>}
+    {notice && <p className="party-notice" role="status">{notice}</p>}
   </section>
 }
 
@@ -1372,20 +1463,20 @@ function useServerRemainingMs(timerEndsAt: number | null): number {
   return timerEndsAt ? Math.max(0, timerEndsAt - now) : 0
 }
 
-function OnlineGameView({ state, socket, viewerPlayerId }: { state: MultiplayerGameState; socket: MultiplayerSocket | null; viewerPlayerId: string | null }) {
+function OnlineGameView({ state, socket, viewerPlayerId, onBack }: { onBack: () => void; state: MultiplayerGameState; socket: MultiplayerSocket | null; viewerPlayerId: string | null }) {
   const remainingMs = useServerRemainingMs(state.timerEndsAt)
   const active = state.players.find((player) => player.id === state.activePlayerId)
   const [notice, setNotice] = useState('')
-  const questionKey = `${state.round}:${state.battleRound}:${state.currentQuestion?.id}`
+  const questionKey = `${state.round}:${state.battleRound}:${state.usedQuestionIds.length}:${state.currentQuestion?.id}`
   const pending = useRef<string | null>(null)
-  const [submitted, setSubmitted] = useState<string | null>(null)
+  const [submitted, setSubmitted] = useState<{ key: string; value: number } | null>(null)
   const isParticipant = Boolean(viewerPlayerId && (state.phase === 'expansion' || (['battle-number', 'battle-warmup'].includes(state.phase) && [state.activePlayerId, state.selectedAttack?.ownerId].includes(viewerPlayerId))))
-  const answered = submitted === questionKey || Boolean(viewerPlayerId && state.answerTimes[viewerPlayerId] !== undefined)
+  const answered = submitted?.key === questionKey || Boolean(viewerPlayerId && state.answerTimes[viewerPlayerId] !== undefined)
   const canAnswer = isParticipant && !answered && remainingMs > 0
   const sendAnswer = (answer: number) => {
     if (!socket?.connected || !canAnswer || pending.current === questionKey) return
     pending.current = questionKey
-    setSubmitted(questionKey)
+    setSubmitted({ key: questionKey, value: answer })
     socket.emit('answer_submitted', { roomId: state.roomId, answer }, (response) => {
       if (!response.ok) { pending.current = null; setSubmitted(null) }
       setNotice(response.ok ? '' : response.error)
@@ -1398,130 +1489,111 @@ function OnlineGameView({ state, socket, viewerPlayerId }: { state: MultiplayerG
     })
   }
 
-  return <motion.section className="online-game-view" initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.35 }}>
-    <div className="online-topline">
-      <strong>{state.phase.startsWith('battle-') && state.phase !== 'battle-number' ? 'Битва' : state.phase === 'battle-number' ? 'Числовая дуэль' : 'Завоевание'}</strong>
-      <span>{active ? `Ход: ${active.name}` : state.phase === 'expansion' ? `Раунд ${state.round} · отвечают все` : state.phase === 'results' ? 'Матч завершён' : 'Итоги вопроса'}</span>
-    </div>
-    <div className="online-score-row">
-      {state.players.filter((player) => !player.botReplacementFor).map((player) => <article key={player.id} className={state.activePlayerId === player.id ? 'is-active' : ''} style={{ ['--accent' as string]: player.color }}>
-        <b>{player.name}</b>
-        <span>{state.scores[player.id] ?? 0}</span>
-      </article>)}
-    </div>
-    <OnlineArenaGrid state={state} viewerPlayerId={viewerPlayerId} onChoose={chooseHex} />
-    {state.currentQuestion && state.currentQuestion.type !== 'numeric' && ['expansion', 'battle-warmup'].includes(state.phase) ? <section className="panel online-question-panel">
-      <p className="kicker">{state.phase === 'battle-warmup' ? 'Битва · выбор ответа' : 'Онлайн · общий вопрос'} · {state.currentQuestion.category}</p>
-      <h2>{state.currentQuestion.prompt}</h2>
-      <TimerRing remainingMs={remainingMs} totalMs={QUIZ_TIME_MS} />
-      <div className="options">
-        {state.currentQuestion.options.map((option, index) => <motion.button key={`${option}-${index}`} type="button" className="option" disabled={!canAnswer} style={{ ['--answer-color' as string]: active?.color ?? '#b55239' }} whileTap={{ scale: 0.95 }} onClick={() => sendAnswer(index)}>
-          <span className="opt-key">{['А', 'Б', 'В', 'Г'][index]}</span>{option}
-        </motion.button>)}
+  if (state.phase === 'results') return <OnlineFinalResults state={state} viewerPlayerId={viewerPlayerId} onMenu={onBack} />
+
+  const { phase, currentQuestion: question, roundResult: result } = state
+  const battle = phase.startsWith('battle-')
+  const players = state.players.filter(p => !p.botReplacementFor).map(p => ({
+    id: p.id, name: p.id === viewerPlayerId ? 'Ты' : p.name, accent: p.color,
+  }))
+  const attacker = players.find(p => p.id === state.activePlayerId)
+  const defender = players.find(p => p.id === state.selectedAttack?.ownerId)
+  const asking = phase === 'expansion' || phase === 'battle-warmup' || phase === 'battle-number'
+  const review = phase === 'expansion-review' || phase === 'battle-review'
+  // Leave the end of the server's result window for the capture animation.
+  const numericReview = phase === 'battle-result' && result?.correctNumber !== undefined && remainingMs > 850
+  const team = players.filter(p => !battle || p === attacker || p === defender).map(p => {
+    const answer = state.answers[p.id]
+    return { ...p, answer: typeof answer === 'number' ? answer : null }
+  })
+  const maxBattles = players.length === 2 ? DUEL_BATTLE_ROUNDS : MAX_BATTLE_ROUNDS
+  const boardFull = state.arena.every(cell => cell.ownerId !== null)
+  const myTurn = active && active.id === viewerPlayerId
+  const message = phase === 'battle-select' ? (myTurn ? 'Выбери цель атаки' : `${active?.name} выбирает цель`)
+    : phase === 'battle-approach' ? `${active?.name} атакует`
+    : phase === 'battle-result' ? (result?.battleWinnerId === active?.id ? `${active?.name} захватывает соту!` : 'Атака отбита!')
+    : phase === 'expansion-capture' ? (myTurn ? 'Твой захват' : `${active?.name} выбирает соту`)
+    : phase === 'expansion-between' ? 'Захват завершён' : 'Итоги вопроса'
+
+  return <section className="friend-match game-shell">
+    <header className="topbar">
+      <div className="topbar-tools">
+        <div className="phase-badge"><strong>{battle ? 'Битва' : 'Завоевание'}</strong>
+          <small>Раунд {battle ? `${state.battleRound + 1} / ${maxBattles}` : state.round}</small>
+        </div>
+        <PlayerDock players={players} scores={state.scores} highlight={state.activePlayerId}
+          badges={battle && active ? { [active.id]: 'атакует' } : undefined} />
+        <button type="button" className="settings-button" aria-label="Главное меню" title="Главное меню" onClick={onBack}>←</button>
       </div>
-      <p className="hint">{!isParticipant ? 'Отвечают нападающий и защитник. Ты наблюдаешь за дуэлью.' : answered ? 'Ответ принят. Ждём остальных игроков.' : 'Выбери один ответ. Изменить его после отправки нельзя.'}</p>
-    </section> : null}
-    {state.currentQuestion?.type === 'numeric' && state.phase === 'battle-number' ? <OnlineNumberPanel key={questionKey} disabled={!canAnswer} state={state} remainingMs={remainingMs} onAnswer={(answer) => sendAnswer(answer)} /> : null}
-    {['expansion-review', 'battle-review'].includes(state.phase) && state.roundResult ? <OnlineRoundResults state={state} /> : null}
-    {state.phase === 'battle-approach' ? <p className="map-instruction">{active?.name} отправляется в атаку</p> : null}
-    {state.phase === 'battle-result' ? <p className="map-instruction">{state.roundResult?.battleWinnerId === state.activePlayerId ? `${active?.name} захватывает соту!` : 'Атака отбита — территория остаётся защитнику'}</p> : null}
-    {state.phase === 'expansion-between' ? <p className="map-instruction">Территории заняты · следующий этап через 2 секунды</p> : null}
-    {state.phase === 'expansion-capture' ? <p className="map-instruction">{active ? `${active.name} выбирает территорию` : 'Ожидание хода'}</p> : null}
-    {state.phase === 'battle-select' ? <p className="map-instruction">{active ? `${active.name} выбирает цель атаки` : 'Ожидание атаки'}</p> : null}
-    {notice ? <p className="online-action-notice">{notice}</p> : null}
-    {state.phase === 'results' ? <OnlineFinalResults state={state} /> : null}
-  </motion.section>
-}
-
-function OnlineRoundResults({ state }: { state: MultiplayerGameState }) {
-  const correctOption = state.roundResult?.correctOption
-  return <motion.section className="panel online-question-panel" initial={{ opacity: 0, y: 30, scale: 0.95 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={{ duration: 0.5 }}>
-    <p className="kicker">Результаты раунда · {state.currentQuestion?.category ?? 'Общие знания'}</p>
-    <h2>{state.currentQuestion?.prompt ?? 'Результаты вопроса'}</h2>
-    {state.currentQuestion ? <div className="result-options">
-      {state.currentQuestion.options.map((option, index) => <motion.div key={`${option}-${index}`} className={`result-option ${index === correctOption ? 'is-correct is-gold-correct' : ''}`} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3, delay: index * 0.06 }}>
-        <strong>{['А', 'Б', 'В', 'Г'][index]}</strong>
-        <span>{option}</span>
-      </motion.div>)}
-    </div> : null}
-    <p className="hint">{state.phase === 'battle-review' ? 'Верно ответили: ' : 'К захвату допущены: '}{state.roundResult?.correctPlayerIds.map((id) => state.players.find((player) => player.id === id)?.name ?? id).join(', ') || 'никто'}</p>
-  </motion.section>
-}
-
-function OnlineNumberPanel({ state, remainingMs, onAnswer, disabled }: { disabled: boolean; state: MultiplayerGameState; remainingMs: number; onAnswer: (answer: number) => void }) {
-  const [value, setValue] = useState('')
-  return <section className="panel online-question-panel">
-    <p className="kicker">Онлайн · числовая дуэль · {state.currentQuestion?.category ?? 'Общие знания'}</p>
-    <h2>{state.currentQuestion?.prompt}</h2>
-      <TimerRing remainingMs={remainingMs} totalMs={QUIZ_TIME_MS} />
-    <form className="guess-form" onSubmit={(event) => { event.preventDefault(); const parsed = Number(value.replace(',', '.')); if (!disabled && value.trim() && Number.isFinite(parsed)) onAnswer(parsed) }}>
-      <input disabled={disabled} aria-label="Числовой ответ" value={value} onChange={(event) => setValue(event.target.value)} inputMode="decimal" placeholder="Твоё число" />
-      <button type="submit" disabled={disabled || !value.trim()}>Ответить</button>
-    </form>
-    <p className="hint">Побеждает тот, чей ответ ближе к правильному числу.</p>
+    </header>
+    {asking && question ? <motion.div key={questionKey} className="question-stage"
+      initial={{ opacity: 0, y: 50 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: ANIMATION_TIMINGS.questionEnter / 1000 }}>
+      {battle && attacker && defender && <DuelPair from={attacker} to={defender} />}
+      {question.type === 'numeric'
+        ? <NumberPanel question={question} disabled={!canAnswer} answered={answered} watching={!isParticipant} remainingMs={remainingMs} onAnswer={sendAnswer} />
+        : <QuestionPanel question={question} remainingMs={remainingMs} locked={!canAnswer} result={null}
+            selected={submitted?.key === questionKey ? submitted.value : null} onChoose={sendAnswer}
+            hint={!isParticipant ? 'Ты наблюдаешь за дуэлью.' : !answered && !remainingMs ? 'Время вышло' : undefined} />}
+    </motion.div> : <motion.div className="map-stage" key="map"
+      initial={{ opacity: 0.5, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: ANIMATION_TIMINGS.minTransition / 1000 }}>
+      <div className="map-action-banner" style={{ ['--accent' as string]: active?.color }}>
+        {active && <span><Character color={active.color} /></span>}
+        <div><strong>{message}</strong>
+          {phase === 'expansion-capture' && myTurn && <small>Выбери соту с флажком</small>}
+          {phase === 'battle-select' && myTurn && <small>Доступные цели выделены золотом</small>}
+          {phase === 'battle-result' && question?.type === 'numeric' && <small>Верный ответ: {result?.correctNumber}</small>}
+        </div>
+      </div>
+      <OnlineArenaGrid key={numericReview ? 'review' : 'board'} state={state} viewerPlayerId={viewerPlayerId} onChoose={chooseHex}
+        capturedKey={phase === 'battle-result' && result?.battleWinnerId === active?.id && state.selectedAttack
+          ? cellKey(state.selectedAttack.row,state.selectedAttack.col) : null} />
+    </motion.div>}
+    {phase === 'expansion-between' && remainingMs > 0 && remainingMs <= 1100 && <TimelineOverlay>
+      <RoundIntro title={boardFull ? 'Битва' : `Раунд ${state.round + 1}`} subtitle={boardFull ? 'Атака территорий' : 'Викторина'} />
+    </TimelineOverlay>}
+    {review && question && result?.correctOption !== undefined && <RoundReveal team={team}
+      humanCorrect={viewerPlayerId && team.some(p => p.id === viewerPlayerId) ? result.correctPlayerIds.includes(viewerPlayerId) : null}
+      result={{ kind: 'quiz', question: { ...question, correctIndex: result.correctOption } }} />}
+    {numericReview && <RoundReveal team={team} humanCorrect={null} result={{ kind: 'numeric', question: { answer: result.correctNumber! } }} />}
+    {notice && <p className="party-notice" role="status">{notice}</p>}
   </section>
 }
 
-function OnlineFinalResults({ state }: { state: MultiplayerGameState }) {
+function OnlineFinalResults({ state, viewerPlayerId, onMenu }: { onMenu: () => void; state: MultiplayerGameState; viewerPlayerId: string | null }) {
   return <FinalResultsScreen players={state.players.filter((player) => !player.botReplacementFor).map((player) => ({
     playerId: player.id,
-    name: player.name,
+    name: player.id === viewerPlayerId ? 'Ты' : player.name,
     color: player.color,
     totalScore: state.scores[player.id] ?? 0,
     mcCorrect: state.mcStats[player.id]?.correct ?? 0,
     mcTotal: state.mcStats[player.id]?.total ?? 0,
     hexCount: state.arena.filter((cell) => cell.ownerId === player.id).length,
-  }))} onMenu={() => window.location.reload()} />
+  }))} onMenu={onMenu} />
 }
 
 function HistoryScreen({ entries, onBack }: { entries: PveHistoryEntry[]; onBack: () => void }) {
-  return <section className="history-screen">
-    <button type="button" className="stats-back" onClick={onBack}>← Статистика</button>
-    <header className="stats-title"><p className="menu-eyebrow">Летопись матчей</p><h2>ИСТОРИЯ ИГР</h2><div className="title-rule" aria-hidden="true"><i /><b /><i /></div></header>
-    {entries.length ? <div className="history-list">
-      {entries.map((entry, index) => <HistoryEntryCard key={entry.id} entry={entry} index={index} />)}
-    </div> : <div className="history-empty"><span aria-hidden="true">✦</span><h3>История пуста</h3><p>Завершённые матчи появятся здесь.</p></div>}
+  const [filter, setFilter] = useState<'all' | 'duel' | 'trio'>('all')
+  const visible = entries.filter(entry => filter === 'all' || entry.mode === filter)
+  return <section className="history-screen records-screen">
+    <GameHeading title="История игр" backLabel="Моя статистика" onBack={onBack} />
+    <p className="history-caption">Последние {HISTORY_LIMIT} матчей с ботами на этом устройстве</p>
+    <div className="history-toolbar"><div className="record-filters" aria-label="Режим игры">{([['all', 'Все игры'], ['duel', 'Дуэль'], ['trio', 'Троица']] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</button>)}</div><span>{visible.length} {visible.length % 10 === 1 && visible.length % 100 !== 11 ? 'матч' : visible.length % 10 >= 2 && visible.length % 10 <= 4 && (visible.length % 100 < 12 || visible.length % 100 > 14) ? 'матча' : 'матчей'}</span></div>
+    <div className="record-history-list">{visible.length ? visible.map(entry => <HistoryEntryCard key={entry.id} entry={entry} />) : <div className="record-empty"><h3>{entries.length ? 'Пока нет игр в этом режиме' : 'Пока нет матчей'}</h3><p>Заверши игру с ботами, чтобы увидеть счёт и результаты соперников.</p></div>}</div>
   </section>
 }
 
-function HistoryEntryCard({ entry, index }: { entry: PveHistoryEntry; index: number }) {
-  const finishedAt = new Date(entry.finishedAt)
-  const date = Number.isNaN(finishedAt.getTime())
-    ? 'Дата неизвестна'
-    : new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(finishedAt)
-  const result = entry.winnerId === 'you' ? 'Победа' : `Победил ${entry.winnerName}`
-  const categories = entry.categories.length ? entry.categories.join(' · ') : 'Все темы'
-
-  return <article className={`history-entry ${entry.winnerId === 'you' ? 'is-win' : ''}`}>
-    <header className="history-entry-head">
-      <div>
-        <p className="history-entry-kicker">Партия {entriesNumber(index)} · {date}</p>
-        <h3>{result}</h3>
-      </div>
-      <span className="history-place">{entry.playerPlace}</span>
-    </header>
-    <div className="history-entry-map" aria-hidden="true">
-      {entry.players.map((player) => <i key={player.id} style={{ ['--size' as string]: `${Math.max(16, 20 + player.territories * 5)}px`, ['--color' as string]: PLAYER_BY_ID[player.id].accent }} />)}
-    </div>
-    <div className="history-metrics">
-      <span><b>{entry.player.score}</b> очков</span>
-      <span><b>{entry.player.territories}</b> территорий</span>
-      <span><b>{playerAccuracyLabel(entry.player.mcCorrect, entry.player.mcTotal)}</b> точность</span>
-      <span><b>{entry.player.averageNumericError === null ? '—' : entry.player.averageNumericError}</b> ср. ошибка</span>
-    </div>
-    <footer className="history-entry-foot">
-      <span>{entry.mode === 'trio' ? 'Троица' : 'Дуэль'} · {difficultyLabel(entry.difficulty)} · {arenaSizeLabel(entry.arenaSize)}</span>
-      <span>{categories}</span>
-    </footer>
+function HistoryEntryCard({ entry }: { entry: PveHistoryEntry }) {
+  const date = new Date(entry.finishedAt)
+  const dateLabel = Number.isNaN(date.getTime()) ? 'Дата неизвестна' : new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(date)
+  return <article className={`record-match ${entry.winnerId === 'you' ? 'is-win' : ''}`}>
+    <header><div className="match-team">{entry.players.map(p => <Character key={p.id} color={PLAYER_BY_ID[p.id].accent}/>)}</div><div><span className="match-outcome">{entry.winnerId === 'you' ? 'Победа' : `${entry.playerPlace}-е место`}</span><h3>{entry.mode === 'trio' ? 'Троица' : 'Дуэль'} <span>· {difficultyLabel(entry.difficulty)}</span></h3></div><time dateTime={entry.finishedAt}>{dateLabel}</time></header>
+    <div className="record-match-metrics"><div><b>{entry.player.score}</b><span>Очки</span></div><div><b>{playerAccuracyLabel(entry.player.mcCorrect, entry.player.mcTotal)}</b><span>Точность</span></div><div><b>{entry.player.territories}</b><span>Территории</span></div><div><b>{entry.playerPlace}<small> / {entry.players.length}</small></b><span>Место</span></div></div>
+    <details><summary>Подробности матча</summary><div className="match-details">{entry.players.map(player => <div key={player.id}><Character color={PLAYER_BY_ID[player.id].accent}/><strong>{player.name}</strong><span>{player.score} очк. · {player.territories} террит.</span></div>)}<p>{arenaSizeLabel(entry.arenaSize)} · Раундов: {entry.rounds.expansion + entry.rounds.battle}</p><p>Темы: {entry.categories.length ? entry.categories.join(', ') : 'Все темы'}</p><p>Верных ответов: {entry.player.mcCorrect} из {entry.player.mcTotal}. Средняя ошибка в числовых ответах: {entry.player.averageNumericError === null ? '—' : `${entry.player.averageNumericError}`}.</p></div></details>
   </article>
 }
 
-function entriesNumber(index: number): string {
-  return String(index + 1).padStart(2, '0')
-}
-
-function StatsColumn({ title, rows }: { title: string; rows: string[][] }) {
-  return <div className="stats-column"><h3>{title}</h3>{rows.map(([label, value]) => <div className="stats-row" key={label}><span>{label}</span><strong>{value}</strong></div>)}</div>
+function StatsColumn({ rows }: { rows: string[][] }) {
+  return <div className="stats-column">{rows.map(([label, value]) => <div className="stats-row" key={label}><span>{label}</span><strong>{value}</strong></div>)}</div>
 }
 
 function MenuScreen({
@@ -1549,35 +1621,19 @@ function MenuScreen({
         <p className="menu-settings-empty">Настройки матча открываются перед игрой с ботами.</p>
       </div> : null}
     </div>
-    <header className="menu-title">
-      <p className="menu-eyebrow">Знания решают всё</p>
-      <h2>Ближе <span>всех.</span></h2><p className="menu-subtitle">Твой ум. Твоя стратегия. Твоя победа.</p>
-      <div className="title-rule" aria-hidden="true"><i /><b /><i /></div>
+    <header className="brand">
+      <h2>Ближе <span>всех</span></h2>
+      <p>Твой ум. Твоя стратегия. Твоя победа.</p>
     </header>
-    <div className="map-scene" aria-hidden="true">
-      <div className="orbit orbit-one" /><div className="orbit orbit-two" />
-      <div className="hero-monogram">?</div>
-      <HexToken className="token-top" color="terracotta" label="" />
-      <HexToken className="token-left" color="olive" label="" />
-      <HexToken className="token-right" color="blue" label="" />
-      <span className="scene-caption">Каждый ответ — новый ход</span>
+    <div className="quiz-art" aria-hidden="true" />
+    <div className="modes" aria-label="Режимы игры">
+      <button type="button" className="mode ranked" onClick={onRanked}><i className="mode-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 3h12v5a6 6 0 0 1-12 0ZM6 5H2q0 7 6 7m10-7h4q0 7-6 7m-4 2v6m-5 1h10"/></svg></i><span>Рейтинговая игра<small>Брось вызов лучшим</small></span><b aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></b></button>
+      <button type="button" className="mode" onClick={onStart}><i className="mode-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 10a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3ZM12 7V3m-2 0h4m-6 9v3m8-3v3"/></svg></i><span>Битва умов<small>Захватывай территорию с ботами</small></span><b aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></b></button>
+      <button type="button" className="mode" onClick={onFriends}><i className="mode-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M15 21v-2a6 5 0 0 0-13 0v2M12 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0Zm4-3a3.5 3.5 0 0 1 0 7m1 3q5 1 5 6"/></svg></i><span>С друзьями<small>Собери свою компанию</small></span><b aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></b></button>
+      <button type="button" className="mode" onClick={onStats}><i className="mode-icon" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M4 20V12h4v8m2 0V4h4v16m2 0V8h4v12M2 20h20" /></svg></i><span>Моя статистика<small>Прогресс и история матчей</small></span><b aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></b></button>
     </div>
-    <div className="menu-actions menu-plaques" aria-label="Режимы игры">
-      <button type="button" className="wood-plaque plaque-red" onClick={onRanked}><i className="mode-icon" aria-hidden="true">♜</i><span>Рейтинговая игра<small>Брось вызов лучшим</small></span><b aria-hidden="true">↗</b></button>
-      <button type="button" className="wood-plaque plaque-light" onClick={onStart}><i className="mode-icon" aria-hidden="true">⬡</i><span>Битва умов<small>Захватывай территорию с ботами</small></span><b aria-hidden="true">↗</b></button>
-      <button type="button" className="wood-plaque plaque-light" onClick={onFriends}><i className="mode-icon" aria-hidden="true">⌘</i><span>С друзьями<small>Собери свою компанию</small></span><b aria-hidden="true">↗</b></button>
-    </div>
-    <button type="button" className="stats-link" onClick={onStats}><span className="stats-link-icon" aria-hidden="true">↗</span><span><b>Моя статистика</b><small>Результаты, точность и история матчей</small></span><strong aria-hidden="true">→</strong></button>
+
     {notice ? <p className="menu-notice">{notice}</p> : null}
     <p className="menu-version">v1.0</p>
   </section>
-}
-
-function HexToken({ className, color, label }: { className: string; color: 'terracotta' | 'olive' | 'blue'; label: string }) {
-  return <div className={`hex-token ${className} token-${color}`} title={label} aria-label={label}>
-    <svg viewBox="0 0 100 112" aria-hidden="true">
-      <polygon points="50,3 96,28 96,84 50,109 4,84 4,28" />
-      <path className="castle-mark" d="M32 76V48h7V39h7v9h8V39h7v9h7v28H32Zm-5 5h46M42 76V64h7v12m9 0V64h7v12M25 81h50" />
-    </svg>
-  </div>
 }

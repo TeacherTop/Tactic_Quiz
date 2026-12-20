@@ -35,16 +35,6 @@ export function initializeTelegramWebApp(): void {
 
     syncViewport()
     ;(native?.onEvent ?? WebApp.onEvent)?.('viewportChanged', syncViewport)
-    const theme = native?.themeParams ?? WebApp.themeParams
-    if (theme.bg_color && theme.bg_color.toLowerCase() !== '#ffffff') {
-      root.style.setProperty('--bg', theme.bg_color)
-      root.style.setProperty('--paper', theme.secondary_bg_color ?? '#2b251f')
-      root.style.setProperty('--paper-deep', theme.bg_color)
-      root.style.setProperty('--ink', theme.text_color ?? '#f4ead8')
-      root.style.setProperty('--muted', theme.hint_color ?? '#d9c6a4')
-      root.style.setProperty('--line', theme.section_separator_color ?? 'rgba(255, 215, 128, 0.25)')
-    }
-    if (theme.button_color) root.style.setProperty('--gold', theme.button_color)
   } catch {
     // Telegram SDK is optional in local browser development.
   }
@@ -122,7 +112,7 @@ export function getTelegramInviteUrl(roomCode: string): string {
 
 export function shareTelegramInvite(roomCode: string): void {
   const inviteUrl = getTelegramInviteUrl(roomCode)
-  const text = encodeURIComponent(`Присоединяйся к комнате Strategi Quiz: ${roomCode}`)
+  const text = encodeURIComponent(`Присоединяйся к игре «Ближе всех»! Код комнаты: ${roomCode}`)
   try {
     const native = nativeWebApp()
     if (native?.openTelegramLink) native.openTelegramLink(`https://t.me/share/url?url=${encodeURIComponent(inviteUrl)}&text=${text}`)

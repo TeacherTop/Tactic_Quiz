@@ -86,8 +86,11 @@ function authenticate(initData: string, devSeed?: unknown, browserGuest?: Browse
   throw new Error('Telegram initData hash is missing')
 }
 
-function publicState(state: MultiplayerGameState): MultiplayerGameState {
-  return { ...state, answers: {} }
+export function publicState(state: MultiplayerGameState): MultiplayerGameState {
+  // Reveal submissions only while displaying the closed question's results.
+  const reveal = state.phase === 'expansion-review' || state.phase === 'battle-review'
+    || (state.phase === 'battle-result' && state.currentQuestion?.type === 'numeric')
+  return { ...state, answers: reveal ? { ...state.answers } : {} }
 }
 
 export function emitState(state: MultiplayerGameState): void {
@@ -178,6 +181,7 @@ function acknowledge<T>(ack: ((response: { ok: true; data: T } | { ok: false; er
 }
 
 app.get('/health', (_req, res) => {
+  if (process.env.RENDER_GIT_COMMIT) res.set('X-Game-Revision', process.env.RENDER_GIT_COMMIT.slice(0, 8))
   res.json({ ok: true })
 })
 

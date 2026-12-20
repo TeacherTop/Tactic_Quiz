@@ -531,7 +531,7 @@ export class GameRoomStore {
       }
     }
     if (!winner) room.scores[defender] += SCORE_VALUES.hold
-    room.roundResult = { correctPlayerIds: [], numericWinnerId: winner, exactBonusPlayerIds }
+    room.roundResult = { correctPlayerIds: [], numericWinnerId: winner, correctNumber: correct, exactBonusPlayerIds }
     return this.resolveBattle(room, winner)
   }
 
