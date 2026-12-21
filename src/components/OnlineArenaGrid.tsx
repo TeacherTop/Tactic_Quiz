@@ -1,3 +1,4 @@
+import { BattleEffect } from './BattleEffect'
 import { Character } from './Character'
 import { TerrainMark } from './TerrainMark'
 import { motion, useReducedMotion } from 'framer-motion'
@@ -40,6 +41,7 @@ export function OnlineArenaGrid({ state, onChoose, viewerPlayerId, capturedKey }
   const origin = target && state.arena.find(cell => cell.ownerId === state.activePlayerId && Math.max(Math.abs(cell.row - target.row), Math.abs(cell.col - target.col), Math.abs(cell.row + cell.col - target.row - target.col)) === 1)
   const targetCenter = target ? centerFor(target.row, target.col) : [0, 0]
   const originCenter = origin ? centerFor(origin.row, origin.col) : targetCenter
+  const approaching = state.phase === 'battle-approach'
   const lost = state.phase === 'battle-result' && state.roundResult?.battleWinnerId !== state.activePlayerId
 
   return <motion.section className="arena-board-wrap online-svg-arena" aria-label="Онлайн-арена" initial={{ opacity: 0.5, y: 10, filter: 'blur(10px)' }} animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }} transition={{ duration: 0.8 }}>
@@ -75,13 +77,19 @@ export function OnlineArenaGrid({ state, onChoose, viewerPlayerId, capturedKey }
             captured={capturedKey === key} variant={Math.abs(cell.row-cell.col)%3} />
         </motion.g>
       })}
-      {target && active ? <motion.g
+      {target && active && (approaching || lost) && !reducedMotion ? <motion.g
         key={`attacker-${state.battleRound}-${state.phase === 'battle-result' ? 'result' : 'attack'}`}
         className="online-warrior"
         aria-label={`Воин: ${active.name}${lost ? ', атака отбита' : ''}`}
-        initial={{ x: state.phase === 'battle-result' ? targetCenter[0] : originCenter[0], y: (state.phase === 'battle-result' ? targetCenter[1] : originCenter[1]) - 12, opacity: 1 }}
-        animate={{ x: targetCenter[0], y: reducedMotion ? targetCenter[1] - 12 : state.phase === 'battle-approach' ? [originCenter[1] - 12, Math.min(originCenter[1], targetCenter[1]) - 65, targetCenter[1] - 12] : targetCenter[1] - 12, opacity: lost ? 0 : 1, scale: lost ? 0.25 : 1 }}
-        transition={{ duration: reducedMotion ? 0 : state.phase === 'battle-approach' ? 1.25 : 0.8, opacity: { delay: reducedMotion ? 0 : 0.5, duration: 0.6 } }}
+        initial={{ x: lost ? targetCenter[0] : originCenter[0], y: (lost ? targetCenter[1] : originCenter[1]) - 12 }}
+        animate={{
+          x: lost ? originCenter[0] : targetCenter[0],
+          y: [ (lost ? targetCenter[1] : originCenter[1]) - 12,
+            Math.min(originCenter[1], targetCenter[1]) - 48, (lost ? originCenter[1] : targetCenter[1]) - 12 ],
+          opacity: lost ? [1, 1, 0] : [1, 1, 1, 0],
+          rotate: lost ? [0, -26, 0] : [0, 15, 0],
+        }}
+        transition={{ duration: lost ? .85 : 1.2, delay: lost ? .37 : 0, ease: 'easeInOut' }}
         style={{ pointerEvents: 'none' }}
       >
         <ellipse cy="24" rx="12" ry="4" fill="#302619" opacity=".25" />
@@ -91,6 +99,10 @@ export function OnlineArenaGrid({ state, onChoose, viewerPlayerId, capturedKey }
         <path d="M10 3 L16 -9" stroke="#fff1d2" strokeWidth="3" strokeLinecap="round" />
         <path d="M-13 1 L-6 1 L-6 10 Q-10 15 -14 9 Z" fill={active.color} stroke="#eac780" strokeWidth="2" />
       </motion.g> : null}
+      {target && active && (approaching || state.phase === 'battle-result') && <BattleEffect
+        key={`${state.battleRound}-${state.phase}`} center={targetCenter}
+        outcome={approaching ? 'attack' : lost ? 'defend' : 'capture'}
+        color={lost ? ownerById.get(target.ownerId ?? '')?.color ?? '#517dcf' : active.color} />}
     </svg>
   </motion.section>
 }

@@ -5,15 +5,6 @@ export const NUMERIC_TIME_MS = 25_000
 export const QUIZ_TIME_MS = 20_000
 export const QUIZ_PER_MATCH = 5
 
-export const SCORE_VALUES = {
-  mcCorrect: 10,
-  numericWin: 15,
-  numericExactBonus: 5,
-  capture: 20,
-  lostTerritory: -20,
-  hold: 5,
-} as const
-
 export function emptyGuesses(): Record<PlayerId, Guess> {
   return {
     you: { value: null, timeMs: null },
@@ -47,27 +38,6 @@ export function rankNumericGuesses(
   })
 
   return rows
-}
-
-export function numericAward(rankIndex: number, missed: boolean): number {
-  if (missed || rankIndex !== 0) return 0
-  return SCORE_VALUES.numericWin
-}
-
-export function quizAward(correct: boolean): number {
-  if (!correct) return 0
-  return SCORE_VALUES.mcCorrect
-}
-
-export function addScores(
-  scores: Record<PlayerId, number>,
-  delta: Partial<Record<PlayerId, number>>,
-): Record<PlayerId, number> {
-  return {
-    you: scores.you + (delta.you ?? 0),
-    alex: scores.alex + (delta.alex ?? 0),
-    marina: scores.marina + (delta.marina ?? 0),
-  }
 }
 
 export function pickRandom<T>(items: T[], count: number): T[] {

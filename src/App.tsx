@@ -1,3 +1,4 @@
+import { CELL_POINTS, lastCellWinner, territoryScores } from '../shared/territories'
 import { AttackDial } from './components/AttackDial'
 import { PACING } from '../shared/pacing'
 import { BadgeIcon, GameHeading } from './components/GameHeading'
@@ -21,7 +22,7 @@ import {
   getAvailableCells,
 } from './game/arena'
 import { botAnswerDelayMs, botNumericGuess, botQuizChoice } from './game/bots'
-import { emptyScores, pickRandom, QUIZ_TIME_MS, SCORE_VALUES } from './game/engine'
+import { emptyScores, pickRandom, QUIZ_TIME_MS } from './game/engine'
 import { PLAYER_BY_ID, PLAYERS } from './game/players'
 import type { ArenaCell, NumericQuestion, PlayerId, QuizQuestion } from './game/types'
 import { useQuestionLayout } from './hooks/useQuestionLayout'
@@ -46,7 +47,7 @@ const PLAYER_IDS: PlayerId[] = ['you', 'alex', 'marina']
 type Answers = Record<PlayerId, number | null>
 type RoundResult =
   | { kind: 'quiz'; question: QuizQuestion; answers: Answers; participants?: PlayerId[] }
-  | { kind: 'numeric'; question: NumericQuestion; answers: Record<PlayerId, number | null>; participants?: PlayerId[] }
+  | { kind: 'numeric'; lastWinner?: string | null; question: NumericQuestion; answers: Record<PlayerId, number | null>; participants?: PlayerId[] }
 
 type PveStats = {
   games: number
@@ -128,9 +129,6 @@ type Match = {
   finalQuestion: NumericQuestion
   finalAnswers: Record<PlayerId, number | null>
   finalAnsweredAt: Record<PlayerId, number | null>
-  finalParticipants: PlayerId[]
-  finalCellKeys: string[]
-  finalCellIndex: number
   pveStats: Omit<PveStats, 'games' | 'wins'>
 }
 
@@ -243,16 +241,6 @@ function allAnswered(answers: Answers, ids: PlayerId[]): boolean {
   return ids.every((id) => answers[id] !== null)
 }
 
-function addScore(scores: Record<PlayerId, number>, playerId: PlayerId, value: number): Record<PlayerId, number> {
-  return { ...scores, [playerId]: scores[playerId] + value }
-}
-
-function addScores(scores: Record<PlayerId, number>, awards: Partial<Record<PlayerId, number>>): Record<PlayerId, number> {
-  return PLAYER_IDS.reduce((next, id) => (
-    awards[id] ? addScore(next, id, awards[id]) : next
-  ), scores)
-}
-
 function recordMcAnswer(
   stats: Match['mcStats'],
   playerId: PlayerId,
@@ -292,9 +280,8 @@ function historyEntryFromMatch(match: Match): PveHistoryEntry {
     mcCorrect: match.mcStats[id].correct,
     mcTotal: match.mcStats[id].total,
   })).sort((left, right) => {
-    if (right.territories !== left.territories) return right.territories - left.territories
     if (right.score !== left.score) return right.score - left.score
-    return right.mcCorrect - left.mcCorrect
+    return (mcAccuracy(right) ?? -1) - (mcAccuracy(left) ?? -1)
   })
   const winner = players[0] ?? {
     id: 'you' as PlayerId,
@@ -402,9 +389,6 @@ function makeMatch(settings: BotSettings, questions: QuizQuestion[]): Match {
     finalQuestion: numericQuestion,
     finalAnswers: blankAnswers(),
     finalAnsweredAt: blankAnswerTimes(),
-    finalParticipants: playerIds,
-    finalCellKeys: [],
-    finalCellIndex: 0,
     pveStats: { mcCorrect: 0, mcAnswered: 0, numericDeviationTotal: 0, numericAnswered: 0 },
   }
 }
@@ -415,7 +399,7 @@ function beginBattle(match: Match): State {
   return { phase: 'battle-select', match: { ...match, attacker, battleRound: 0 }, completedRoundResult: null }
 }
 
-function beginFinalExpansion(match: Match, participants = match.playerIds, cellKeys = match.arena.filter((cell) => !cell.owner).map((cell) => cellKey(cell.row, cell.col)), cellIndex = 0): State {
+function beginFinalExpansion(match: Match): State {
   if (!match.numericQuestions.length) return beginNextExpansion(match)
   const finalQuestion = pickUnusedNumericQuestion(match.usedNumericQuestionIds, match.numericQuestions)
   return {
@@ -423,12 +407,12 @@ function beginFinalExpansion(match: Match, participants = match.playerIds, cellK
     match: {
       ...match,
       finalQuestion,
+      expansionRound: match.expansionRound + 1,
+      pendingCapture: null,
+      expansionQueue: [],
       usedNumericQuestionIds: [...match.usedNumericQuestionIds, finalQuestion.id],
       finalAnswers: blankAnswers(),
       finalAnsweredAt: blankAnswerTimes(),
-      finalParticipants: participants,
-      finalCellKeys: cellKeys,
-      finalCellIndex: cellIndex,
     },
     completedRoundResult: null,
   }
@@ -454,6 +438,7 @@ function beginNextExpansion(match: Match): State {
 }
 
 function advanceCaptureQueue(match: Match): State {
+  if (match.arena.filter(cell => !cell.owner).length === 1) return beginFinalExpansion(match)
 
   let arena = match.arena
   let captureIndex = match.captureIndex
@@ -483,60 +468,22 @@ function advanceCaptureQueue(match: Match): State {
 }
 
 function resolveFinalExpansion(match: Match): State {
-  const participants = match.finalParticipants.length ? match.finalParticipants : match.playerIds
-  const completedRoundResult: RoundResult = { kind: 'numeric', question: match.finalQuestion, answers: match.finalAnswers, participants }
-  const winner = participants
-    .filter((id) => match.finalAnswers[id] !== null)
-    .sort((left, right) => {
-      const leftDistance = Math.abs((match.finalAnswers[left] ?? 0) - match.finalQuestion.answer)
-      const rightDistance = Math.abs((match.finalAnswers[right] ?? 0) - match.finalQuestion.answer)
-      if (leftDistance !== rightDistance) return leftDistance - rightDistance
-      return (match.finalAnsweredAt[left] ?? Number.POSITIVE_INFINITY)
-        - (match.finalAnsweredAt[right] ?? Number.POSITIVE_INFINITY)
-    })[0]
-  const targetKey = match.finalCellKeys[match.finalCellIndex]
-  const lastCell = targetKey
-    ? match.arena.find((cell) => cellKey(cell.row, cell.col) === targetKey)
-    : match.arena.find((cell) => !cell.owner)
-  let scores = { ...match.scores }
-  for (const id of participants) {
-    const answer = match.finalAnswers[id]
-    if (answer !== null && isExactNumericHit(answer, match.finalQuestion.answer)) {
-      scores = addScore(scores, id, SCORE_VALUES.numericExactBonus)
-    }
+  const winner = lastCellWinner(match.playerIds, match.finalQuestion.answer, match.finalAnswers, match.finalAnsweredAt)
+  const completedRoundResult: RoundResult = {
+    kind: 'numeric', question: match.finalQuestion, answers: match.finalAnswers,
+    participants: match.playerIds, lastWinner: winner ?? null,
   }
-  if (winner) scores = addScore(scores, winner, SCORE_VALUES.numericWin)
-  if (!winner || !lastCell) return { ...beginBattle({ ...match, scores }), completedRoundResult }
-  const arena = match.arena.map((cell) => (
-    cell.row === lastCell.row && cell.col === lastCell.col ? { ...cell, owner: winner } : cell
-  ))
-  scores = addScore(scores, winner, SCORE_VALUES.capture)
-  const nextCellIndex = match.finalCellIndex + 1
-  const nextParticipants = participants.filter((id) => id !== winner)
-  if (nextCellIndex < match.finalCellKeys.length && nextParticipants.length) {
-    return {
-      ...beginFinalExpansion(
-        { ...match, scores, arena, lastCapturedKey: cellKey(lastCell.row, lastCell.col) },
-        nextParticipants,
-        match.finalCellKeys,
-        nextCellIndex,
-      ),
-      completedRoundResult,
-    }
-  }
-  return { ...beginBattle({ ...match, scores, arena, lastCapturedKey: cellKey(lastCell.row, lastCell.col) }), completedRoundResult }
+  if (!winner) return { ...beginFinalExpansion(match), completedRoundResult }
+  const last = match.arena.find(cell => !cell.owner)!
+  const arena = match.arena.map(cell => cell === last ? { ...cell, owner: winner } : cell)
+  return { ...beginBattle({ ...match, arena, lastCapturedKey: cellKey(last.row, last.col) }), completedRoundResult }
 }
 
 function resolveExpansion(match: Match): State {
   const completedRoundResult: RoundResult = { kind: 'quiz', question: match.expansionQuestion, answers: match.expansionAnswers, participants: match.playerIds }
-  const scores = { ...match.scores }
-  for (const id of match.expansionQueue) {
-    if (match.expansionAnswers[id] !== match.expansionQuestion.correctIndex) continue
-    scores[id] += SCORE_VALUES.mcCorrect
-  }
   return {
     phase: 'expansion-review',
-    match: { ...match, scores, captureIndex: 0, pendingCapture: null, lastCapturedKey: null },
+    match: { ...match, captureIndex: 0, pendingCapture: null, lastCapturedKey: null },
     completedRoundResult,
   }
 }
@@ -563,29 +510,17 @@ function resolveWarmup(match: Match): State {
   const attackerCorrect = match.warmupAnswers[match.attacker] === match.warmupQuestion.correctIndex
   const defenderCorrect = match.defender !== null
     && match.warmupAnswers[match.defender] === match.warmupQuestion.correctIndex
-  let scores = { ...match.scores }
-  if (attackerCorrect) scores = addScore(scores, match.attacker, SCORE_VALUES.mcCorrect)
-  if (match.defender && defenderCorrect) scores = addScore(scores, match.defender, SCORE_VALUES.mcCorrect)
-  if (!match.defender || !match.target) return { ...startNextBattle({ ...match, scores }), completedRoundResult }
-  if (!attackerCorrect) {
-    scores = addScore(scores, match.defender, SCORE_VALUES.hold)
-    return { ...startNextBattle({ ...match, scores }), completedRoundResult }
-  }
+  if (!match.defender || !match.target || !attackerCorrect) return { ...startNextBattle(match), completedRoundResult }
   if (!defenderCorrect) {
     const arena = captureOpponentCell(match.arena, match.attacker, match.target.row, match.target.col)
-    scores = addScores(scores, {
-      [match.attacker]: SCORE_VALUES.capture,
-      [match.defender]: SCORE_VALUES.lostTerritory,
-    })
-    return { ...startNextBattle({ ...match, scores, arena, lastCapturedKey: cellKey(match.target.row, match.target.col) }), completedRoundResult }
+    return { ...startNextBattle({ ...match, arena, lastCapturedKey: cellKey(match.target.row, match.target.col) }), completedRoundResult }
   }
-  if (!match.numericQuestions.length) return { ...startNextBattle({ ...match, scores: addScore(scores, match.defender, SCORE_VALUES.hold) }), completedRoundResult }
+  if (!match.numericQuestions.length) return { ...startNextBattle(match), completedRoundResult }
   const numericQuestion = pickUnusedNumericQuestion(match.usedNumericQuestionIds, match.numericQuestions)
   return {
     phase: 'battle-number',
     match: {
       ...match,
-      scores,
       numericQuestion,
       usedNumericQuestionIds: [...match.usedNumericQuestionIds, numericQuestion.id],
       numericAnswers: blankAnswers(),
@@ -609,35 +544,23 @@ function resolveNumber(match: Match): State {
     const alternatives = match.numericQuestions.filter(question => question.id !== match.numericQuestion.id)
     const pool = alternatives.length ? alternatives : LOCALIZED_NUMERIC_QUESTIONS.filter(question => question.id !== match.numericQuestion.id)
     const numericQuestion = pickUnusedNumericQuestion(match.usedNumericQuestionIds, pool.length ? pool : match.numericQuestions)
-    const tieBonus = decision.attackerExact && decision.defenderExact ? SCORE_VALUES.numericExactBonus : 0
-    return { phase: 'battle-number', match: { ...match, numericQuestion, numericAnswers: blankAnswers(), usedNumericQuestionIds: [...match.usedNumericQuestionIds, numericQuestion.id], scores: addScores(match.scores, { [match.attacker]: tieBonus, [match.defender]: tieBonus }) }, completedRoundResult }
+    return { phase: 'battle-number', match: { ...match, numericQuestion, numericAnswers: blankAnswers(), usedNumericQuestionIds: [...match.usedNumericQuestionIds, numericQuestion.id] }, completedRoundResult }
   }
   let arena = match.arena
-  let scores = { ...match.scores }
-  if (attackerAnswer !== null && isExactNumericHit(attackerAnswer, match.numericQuestion.answer)) {
-    scores = addScore(scores, match.attacker, SCORE_VALUES.numericExactBonus)
-  }
-  if (defenderAnswer !== null && isExactNumericHit(defenderAnswer, match.numericQuestion.answer)) {
-    scores = addScore(scores, match.defender, SCORE_VALUES.numericExactBonus)
-  }
   if (decision.winner === 'attacker') {
     arena = captureOpponentCell(arena, match.attacker, match.target.row, match.target.col)
-    scores = addScores(scores, {
-      [match.attacker]: SCORE_VALUES.numericWin + SCORE_VALUES.capture,
-      [match.defender]: SCORE_VALUES.lostTerritory,
-    })
-  } else if (decision.winner === 'defender') {
-    arena = captureOpponentCell(arena, match.defender, match.target.row, match.target.col)
-    scores = addScores(scores, {
-      [match.defender]: SCORE_VALUES.numericWin + SCORE_VALUES.hold,
-    })
-  } else {
-    scores = addScore(scores, match.defender, SCORE_VALUES.hold)
   }
-  return { ...startNextBattle({ ...match, scores, arena, lastCapturedKey: arena === match.arena ? null : cellKey(match.target.row, match.target.col) }), completedRoundResult }
+  return { ...startNextBattle({ ...match, arena, lastCapturedKey: arena === match.arena ? null : cellKey(match.target.row, match.target.col) }), completedRoundResult }
 }
 
 export function reducer(state: State, action: Action): State {
+  const next = advanceMatch(state, action)
+  if (!next.match || next.match.arena === state.match?.arena) return next
+  const scores = territoryScores(PLAYER_IDS, next.match.arena.map(cell => cell.owner))
+  return { ...next, match: { ...next.match, scores } }
+}
+
+function advanceMatch(state: State, action: Action): State {
   const match = state.match
   switch (action.type) {
     case 'start': return { phase: 'expansion', match: makeMatch(action.settings, action.questions), completedRoundResult: null }
@@ -671,7 +594,6 @@ export function reducer(state: State, action: Action): State {
         phase: 'expansion-capture',
         match: {
           ...match,
-          scores: addScore(match.scores, match.pendingCapture, SCORE_VALUES.capture),
           arena,
           captureIndex: match.captureIndex + 1,
           pendingCapture: null,
@@ -690,7 +612,7 @@ export function reducer(state: State, action: Action): State {
           ? { ...match.pveStats, numericDeviationTotal: match.pveStats.numericDeviationTotal + Math.abs(action.value - match.finalQuestion.answer), numericAnswered: match.pveStats.numericAnswered + 1 }
           : match.pveStats,
       }
-      return allAnswered(next.finalAnswers, next.finalParticipants) ? resolveFinalExpansion(next) : { ...state, match: next }
+      return allAnswered(next.finalAnswers, next.playerIds) ? resolveFinalExpansion(next) : { ...state, match: next }
     }
     case 'finish-final':
       return match && state.phase === 'expansion-final' ? resolveFinalExpansion(match) : state
@@ -864,7 +786,7 @@ export default function App() {
         })
     }
     if (phase === 'expansion-final') {
-      PLAYERS.filter((player) => match.finalParticipants.includes(player.id) && player.kind === 'bot' && match.finalAnswers[player.id] === null)
+      PLAYERS.filter((player) => match.playerIds.includes(player.id) && player.kind === 'bot' && match.finalAnswers[player.id] === null)
         .forEach((player) => {
           const value = botNumericGuess(match.finalQuestion.answer, BOT_SKILL[match.settings.difficulty])
           scheduleBotAnswer(player.id, botAnswerDelayMs(BOT_SKILL[match.settings.difficulty], QUIZ_TIME_MS), value, () => dispatch({ type: 'answer-final', id: player.id, value, answeredAt: performance.now() }))
@@ -931,22 +853,21 @@ export default function App() {
         ? match.expansionQueue[0] ?? null
         : match.pendingCapture ?? null
     : null
-  const finalHumanLocked = !match?.finalParticipants.includes('you') || match?.finalAnswers.you !== null
+  const finalHumanLocked = match?.finalAnswers.you !== null
 
   useEffect(() => {
     if (phase !== 'results' || !match || recordedMatch.current) return
-    const territory = match.playerIds.map((id) => ({ id, count: match.arena.filter((cell) => cell.owner === id).length }))
-    const winner = territory.sort((a, b) => b.count - a.count)[0]?.id
+    const entry = historyEntryFromMatch(match)
     const previous = readPveStats()
     savePveStats({
       games: previous.games + 1,
-      wins: previous.wins + (winner === 'you' ? 1 : 0),
+      wins: previous.wins + (entry.winnerId === 'you' ? 1 : 0),
       mcCorrect: previous.mcCorrect + match.pveStats.mcCorrect,
       mcAnswered: previous.mcAnswered + match.pveStats.mcAnswered,
       numericDeviationTotal: previous.numericDeviationTotal + match.pveStats.numericDeviationTotal,
       numericAnswered: previous.numericAnswered + match.pveStats.numericAnswered,
     })
-    savePveHistory([historyEntryFromMatch(match), ...readPveHistory()])
+    savePveHistory([entry, ...readPveHistory()])
     recordedMatch.current = true
   }, [phase, match])
 
@@ -966,7 +887,7 @@ export default function App() {
         {match && !roundResult && (timeline.mapVisible || (phase !== 'home' && phase !== 'results' && phase !== 'expansion' && !questionPhase)) ? <motion.div key="map" className={`map-stage ${timeline.mapReturning ? 'is-returning' : ''}`} initial={{ opacity: 0.5, y: 10, filter: 'blur(10px)' }} animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }} exit={{ opacity: 0, y: -10, filter: 'blur(10px)' }} transition={{ duration: Math.max(ANIMATION_TIMINGS.minTransition, timeline.mapReturning ? ANIMATION_TIMINGS.mapReturn : ANIMATION_TIMINGS.minTransition) / 1000 }}><MapActionBanner phase={phase} match={match} />{phase.startsWith('battle-') ? <BotBattleMap match={match} phase={phase} onChoose={(row, col) => dispatch({ type: 'select-attack', row, col })} /> : <ArenaGrid cells={match.arena} activePlayer={phase === 'expansion-capture' && match.pendingCapture === 'you' ? 'you' : null} selectableKeys={battleTargetKeys} lastCapturedKey={match.lastCapturedKey} onCapture={(row, col) => phase === 'battle-select' ? dispatch({ type: 'select-attack', row, col }) : dispatch({ type: 'capture-expansion', row, col })} />}</motion.div> : null}
         {((phase === 'expansion' && timeline.questionVisible) || (questionPhase && phase !== 'expansion' && !announcement && !roundResult)) ? <motion.div key="question" className={`question-stage ${timeline.inputExiting ? 'is-exiting' : ''}`} initial={{ opacity: 0, y: 50 }} animate={{ opacity: timeline.inputExiting ? 0 : 1, y: timeline.inputExiting ? -12 : 0 }} exit={{ opacity: 0, y: -18 }} transition={{ duration: (timeline.inputExiting ? ANIMATION_TIMINGS.inputExit : ANIMATION_TIMINGS.questionEnter) / 1000 }}>
           {phase === 'expansion' && match ? <>{expansionQueuePosition >= 0 ? <p className="queue-status">Ты в очереди захвата: {expansionQueuePosition + 1}-й</p> : null}{humanQuestion(match.expansionQuestion, match.expansionAnswers, 'expansion')}{match.expansionAnswers.you !== null && !expansionAllAnswered ? <p className="timeline-status">Ожидание соперников...</p> : null}</> : null}
-          {phase === 'expansion-final' && match ? match.finalParticipants.includes('you') ? <FinalRoundPanel match={match} remainingMs={remainingMs} locked={finalHumanLocked || paused} onAnswer={(value) => dispatch({ type: 'answer-final', id: 'you', value, answeredAt: performance.now() })} /> : <BotWaiting remainingMs={remainingMs} /> : null}
+          {phase === 'expansion-final' && match ? <NumberPanel lastCell question={match.finalQuestion} remainingMs={remainingMs} disabled={finalHumanLocked || paused} answered={finalHumanLocked} onAnswer={(value) => dispatch({ type: 'answer-final', id: 'you', value, answeredAt: performance.now() })} /> : null}
           {phase === 'battle-warmup' && match && match.defender ? <><DuelLine attacker={match.attacker} defender={match.defender} />{match.attacker === 'you' || match.defender === 'you' ? humanQuestion(match.warmupQuestion, match.warmupAnswers, 'warmup') : <BotWaiting remainingMs={remainingMs} />}</> : null}
           {phase === 'battle-number' && match && match.defender ? <><DuelLine attacker={match.attacker} defender={match.defender} />{match.attacker === 'you' || match.defender === 'you' ? <NumberDuel key={match.usedNumericQuestionIds.length} match={match} remainingMs={remainingMs} paused={paused} onAnswer={(value) => dispatch({ type: 'answer-number', id: 'you', value })} /> : <BotWaiting remainingMs={remainingMs} />}</> : null}
         </motion.div> : null}
@@ -1027,7 +948,7 @@ function RoundAnnouncement({ phase, match }: { phase: Phase; match: Match | null
   const battle = phase.startsWith('battle')
   const numeric = phase === 'expansion-final' || phase === 'battle-number'
   const maxBattleRounds = match ? maxBattleRoundsFor(match) : MAX_BATTLE_ROUNDS
-  const title = battle ? `Раунд ${Math.min((match?.battleRound ?? 0) + 1, maxBattleRounds)} из ${maxBattleRounds}` : `Раунд ${match?.expansionRound ?? 1}`
+  const title = phase === 'expansion-final' ? 'Последняя сота' : battle ? `Раунд ${Math.min((match?.battleRound ?? 0) + 1, maxBattleRounds)} из ${maxBattleRounds}` : `Раунд ${match?.expansionRound ?? 1}`
   return <RoundIntro title={title} subtitle={numeric ? 'Числовая дуэль' : 'Викторина'} />
 }
 
@@ -1057,7 +978,7 @@ function PauseOverlay({ onResume }: { onResume: () => void }) {
 type RoundPlayer = { id: string; name: string; accent: string; answer: number | null }
 type RoundDisplay =
   | { kind: 'quiz'; question: { category?: string; prompt: string; options: string[]; correctIndex: number } }
-  | { kind: 'numeric'; question: { answer: number } }
+  | { kind: 'numeric'; lastWinner?: string | null; question: { answer: number } }
 
 function RoundResultOverlay({ result, humanCorrect = null }: { result: RoundResult; humanCorrect?: boolean | null }) {
   const team = (result.participants ?? PLAYER_IDS).map(id => ({ ...PLAYER_BY_ID[id], answer: result.answers[id] }))
@@ -1100,14 +1021,16 @@ function RoundReveal({ result, team, humanCorrect }: { result: RoundDisplay; tea
       const distance = value === null ? null : Math.abs(value - result.question.answer)
       return { ...player, value, distance, exact: value !== null && isExactNumericHit(value, result.question.answer) }
     })
-    .sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity))
+    .sort((a, b) => Number(b.id === result.lastWinner) - Number(a.id === result.lastWinner) || (a.distance ?? Infinity) - (b.distance ?? Infinity))
   const target = result.question.answer
   const spread = Math.max(1, ...rows.map(row => row.distance ?? 0))
   const markers = rows.filter(row => row.value !== null)
+  const wonOnTime = result.lastWinner && markers.length > 1 && markers[0].distance === markers[1].distance
   return <motion.div className="round-result-overlay" initial={{ opacity: 0, y: 18 }}
     animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45 }}>
     <section className="round-result-card numeric-review">
-      <div className="round-heading"><BadgeIcon kind="accuracy"/>Числовая дуэль</div>
+      <div className="round-heading"><BadgeIcon kind="accuracy"/>{result.lastWinner === undefined ? 'Числовая дуэль'
+        : result.lastWinner === null ? 'Нет ответов · повтор' : `Последняя сота · ${team.find(p => p.id === result.lastWinner)?.name}`}</div>
       <h2>Правильный ответ <b>{target}</b></h2>
       <div className="hit-scale" aria-hidden="true">
         {markers.map((row, i) => row.value !== null && <i key={row.id}
@@ -1118,11 +1041,12 @@ function RoundReveal({ result, team, humanCorrect }: { result: RoundDisplay; tea
       </div>
       <div className="numeric-result-cards">
         {rows.map((row, index) => <article key={row.id}
-          className={`numeric-result-card ${row.distance !== null && row.distance === rows[0].distance ? 'is-winner' : ''} ${row.exact ? 'has-exact-bonus' : ''}`}
+          className={`numeric-result-card ${(result.lastWinner !== undefined ? row.id === result.lastWinner : row.distance !== null && row.distance === rows[0].distance) ? 'is-winner' : ''} ${row.exact ? 'has-exact-bonus' : ''}`}
           style={{ ['--accent' as string]: row.accent, animationDelay: (0.84 + index * 0.32) + 's' }}>
           <Character color={row.accent}/><strong>{row.name}</strong>
+          {row.id === result.lastWinner && <em>{wonOnTime ? 'Быстрее · ' : ''}+{CELL_POINTS}</em>}
           <span>{row.value ?? 'нет ответа'}</span>
-          {row.exact ? <em>Точно! +{SCORE_VALUES.numericExactBonus}</em>
+          {row.exact ? <em>Точно!</em>
             : row.value !== null && <small>Отклонение: {row.value > target ? '+' : ''}{row.value - target}</small>}
         </article>)}
       </div>
@@ -1157,13 +1081,13 @@ function NumberDuel({ match, remainingMs, paused, onAnswer }: { match: Match; re
     onAnswer={value => { setLocked(true); onAnswer(value) }} />
 }
 
-function NumberPanel({ question, remainingMs, disabled, answered, onAnswer, watching }: {
+function NumberPanel({ question, remainingMs, disabled, answered, onAnswer, watching, lastCell }: {
   question: Pick<NumericQuestion, 'category' | 'prompt'>; remainingMs: number; disabled: boolean
-  answered: boolean; onAnswer: (value: number) => void; watching?: boolean
+  answered: boolean; onAnswer: (value: number) => void; watching?: boolean; lastCell?: boolean
 }) {
   const [value, setValue] = useState('')
   return <section className="panel question-card">
-    <p className="kicker">{question.category === 'Числовая дуэль' ? question.category : `Числовая дуэль · ${question.category ?? 'Общие знания'}`}</p>
+    <p className="kicker">{lastCell ? 'Последняя сота' : question.category === 'Числовая дуэль' ? question.category : `Числовая дуэль · ${question.category ?? 'Общие знания'}`}</p>
     <h2 className="question-text">{question.prompt}</h2>
     <TimerRing remainingMs={remainingMs} totalMs={QUIZ_TIME_MS} />
     <form className="guess-form" onSubmit={event => {
@@ -1174,14 +1098,8 @@ function NumberPanel({ question, remainingMs, disabled, answered, onAnswer, watc
       <input value={value} onChange={event => setValue(event.target.value)} disabled={disabled} inputMode="decimal" placeholder="Твоё число" aria-label="Числовой ответ" />
       <button type="submit" disabled={disabled || !value.trim() || remainingMs <= 0}>{answered ? 'Принято' : 'Ответить'}</button>
     </form>
-    <p className="hint">{watching ? 'Ты наблюдаешь за дуэлью.' : 'Побеждает ближайший ответ. Скорость не учитывается.'}</p>
+    <p className="hint">{watching ? 'Ты наблюдаешь за дуэлью.' : lastCell ? 'Соту получает ближайший ответ. При равной точности побеждает тот, кто ответил раньше.' : 'Побеждает ближайший ответ. Скорость не учитывается.'}</p>
   </section>
-}
-
-function FinalRoundPanel({ match, remainingMs, locked, onAnswer }: { match: Match; remainingMs: number; locked: boolean; onAnswer: (value: number | null) => void }) {
-  const [value, setValue] = useState('')
-  const totalCells = match.finalCellKeys.length || 1
-  return <section className="panel question-card final-round-panel"><p className="kicker">Финальная сота {match.finalCellIndex + 1} из {totalCells} · {match.finalQuestion.category ?? 'Общие знания'}</p><h2 className="question-text">{match.finalQuestion.prompt}</h2><TimerRing remainingMs={remainingMs} totalMs={QUIZ_TIME_MS} /><form className="guess-form" onSubmit={(event) => { event.preventDefault(); const parsed = Number(value.replace(',', '.')); if (!Number.isFinite(parsed)) return; onAnswer(parsed) }}><input value={value} onChange={(event) => setValue(event.target.value)} disabled={locked} inputMode="decimal" placeholder="Твоё число" aria-label="Ответ финального раунда" /><button type="submit" disabled={locked}>{locked ? 'Принято' : 'Ответить'}</button></form><p className="hint">Побеждает ближайший ответ. Победитель этой соты уступает место другим претендентам в следующем финальном раунде.</p></section>
 }
 
 function BotWaiting({ remainingMs }: { remainingMs: number }) { return <section className="panel"><p className="kicker">Одновременный ответ</p><TimerRing remainingMs={remainingMs} totalMs={QUIZ_TIME_MS} /><p className="hint">Боты отвечают…</p></section> }
@@ -1196,7 +1114,7 @@ type FinalResultPlayer = {
   hexCount: number
 }
 
-function mcAccuracy(player: FinalResultPlayer): number | null {
+function mcAccuracy(player: Pick<FinalResultPlayer, 'mcCorrect' | 'mcTotal'>): number | null {
   return player.mcTotal === 0 ? null : Math.round((player.mcCorrect / player.mcTotal) * 100)
 }
 
@@ -1308,7 +1226,7 @@ function RankedScreen({ onBack }: { onBack: () => void }) {
 function BotBattleMap({ match, phase, onChoose }: { match: Match; phase: Phase; onChoose: (row: number, col: number) => void }) {
   const captured = match.target && match.arena.find(cell => cell.row === match.target!.row && cell.col === match.target!.col)?.owner === match.attacker
   return <>
-    <OnlineArenaGrid capturedKey={phase === 'battle-select' ? match.lastCapturedKey : null} viewerPlayerId="you" onChoose={onChoose} state={{
+    <OnlineArenaGrid capturedKey={(phase === 'battle-result' && captured) || (phase === 'battle-select' && match.battleRound === 0) ? match.lastCapturedKey : null} viewerPlayerId="you" onChoose={onChoose} state={{
       phase: phase === 'battle-approach' ? 'battle-approach' : phase === 'battle-result' ? 'battle-result' : 'battle-select',
       battleRound: match.battleRound,
       arena: match.arena.map(cell => ({ row: cell.row, col: cell.col, ownerId: cell.owner })),
@@ -1520,7 +1438,7 @@ function OnlineGameView({ state, socket, viewerPlayerId, onBack }: { onBack: () 
   const asking = phase === 'expansion' || phase === 'battle-warmup' || phase === 'battle-number'
   const review = phase === 'expansion-review' || phase === 'battle-review'
   // Leave the end of the server's result window for the capture animation.
-  const numericReview = result?.correctNumber !== undefined && (phase === 'battle-review' || (phase === 'battle-result' && remainingMs > PACING.battleMap))
+  const numericReview = result?.correctNumber !== undefined && (phase === 'expansion-review' || phase === 'battle-review' || (phase === 'battle-result' && remainingMs > PACING.battleMap))
   const team = players.filter(p => !battle || p === attacker || p === defender).map(p => {
     const answer = state.answers[p.id]
     return { ...p, answer: typeof answer === 'number' ? answer : null }
@@ -1549,7 +1467,7 @@ function OnlineGameView({ state, socket, viewerPlayerId, onBack }: { onBack: () 
       initial={{ opacity: 0, y: 50 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: ANIMATION_TIMINGS.questionEnter / 1000 }}>
       {battle && attacker && defender && <DuelPair from={attacker} to={defender} />}
       {question.type === 'numeric'
-        ? <NumberPanel question={question} disabled={!canAnswer} answered={answered} watching={!isParticipant} remainingMs={remainingMs} onAnswer={sendAnswer} />
+        ? <NumberPanel lastCell={!battle} question={question} disabled={!canAnswer} answered={answered} watching={!isParticipant} remainingMs={remainingMs} onAnswer={sendAnswer} />
         : <QuestionPanel question={question} remainingMs={remainingMs} locked={!canAnswer} result={null}
             selected={submitted?.key === questionKey ? submitted.value : null} onChoose={sendAnswer}
             hint={!isParticipant ? 'Ты наблюдаешь за дуэлью.' : !answered && !remainingMs ? 'Время вышло' : undefined} />}
@@ -1575,7 +1493,7 @@ function OnlineGameView({ state, socket, viewerPlayerId, onBack }: { onBack: () 
     {review && question && result?.correctOption !== undefined && <RoundReveal team={team}
       humanCorrect={viewerPlayerId && team.some(p => p.id === viewerPlayerId) ? result.correctPlayerIds.includes(viewerPlayerId) : null}
       result={{ kind: 'quiz', question: { ...question, correctIndex: result.correctOption } }} />}
-    {numericReview && <RoundReveal team={team} humanCorrect={null} result={{ kind: 'numeric', question: { answer: result.correctNumber! } }} />}
+    {numericReview && <RoundReveal team={team} humanCorrect={null} result={{ kind: 'numeric', question: { answer: result.correctNumber! }, lastWinner: battle ? undefined : result.numericWinnerId ?? null }} />}
     {notice && <p className="party-notice" role="status">{notice}</p>}
   </section>
 }

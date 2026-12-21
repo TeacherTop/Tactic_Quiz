@@ -15,15 +15,15 @@ it.each([[42, 42], [41, 43]])('replays a tied numeric duel (%i, %i) in bot mode'
  expect(state.match?.numericAnswers).toEqual({you:null,alex:null,marina:null})
  expect(state.match?.battleRound).toBe(match.battleRound)
  expect(state.match?.arena).toEqual(match.arena)
- const bonus = attackerAnswer === 42 ? 5 : 0
- expect(state.match?.scores.you).toBe(match.scores.you + bonus)
- expect(state.match?.scores.alex).toBe(match.scores.alex + bonus)
+ expect(state.match?.scores).toEqual(match.scores)
 })
 
-it.each([1,2] as const)('finishes the bot match with %i opponents using regular captures and battle animations', opponents => {
- let state = reducer({phase:'home',match:null,completedRoundResult:null},{type:'start',settings:{...defaultBotSettings([]),opponents,arenaSize:7},questions:[{id:'test',prompt:'Test',options:['a','b','c','d'],correctIndex:0}]})
+it.each([[1,7],[2,7],[1,19],[2,19],[1,37],[2,37]] as const)('finishes the bot match with %i opponents on %i cells', (opponents, arenaSize) => {
+ let finalRounds = 0
+ let state = reducer({phase:'home',match:null,completedRoundResult:null},{type:'start',settings:{...defaultBotSettings([]),opponents,arenaSize},questions:[{id:'test',prompt:'Test',options:['a','b','c','d'],correctIndex:0}]})
  for(let step=0;state.phase !== 'results' && step<200;step++) {
   const m=state.match!
+  for (const id of m.playerIds) expect(m.scores[id]).toBe(100 * m.arena.filter(cell => cell.owner === id).length)
   switch(state.phase) {
    case 'expansion':
     for(const id of m.playerIds) state=reducer(state,{type:'answer-expansion',id,pick:m.expansionQuestion.correctIndex,answeredAt:step})
@@ -37,6 +37,20 @@ it.each([1,2] as const)('finishes the bot match with %i opponents using regular 
      state=reducer(state,{type:'capture-expansion',row,col})
     }
     state=reducer(state,{type:'finish-expansion-review'});break
+   }
+   case 'expansion-final': {
+    finalRounds++
+    expect(m.arena.filter(c => !c.owner)).toHaveLength(1)
+    const last = m.arena.find(c => !c.owner)!
+    const order = [...m.playerIds].reverse()
+    const exactTie = arenaSize === 7
+    for(const [index,id] of order.entries()) {
+     const value = m.finalQuestion.answer + (exactTie ? 0 : order.length - index)
+     state = reducer(state,{type:'answer-final',id,value,answeredAt:step + index})
+    }
+    expect(state.match!.arena.find(c => c.row===last.row && c.col===last.col)?.owner).toBe(exactTie ? order[0] : order.at(-1))
+    expect(state.phase).toBe('battle-select')
+    break
    }
    case 'battle-select': {
     const target=arenaHelpers.getAttackTargets(m.arena,m.attacker)[0]
@@ -52,6 +66,7 @@ it.each([1,2] as const)('finishes the bot match with %i opponents using regular 
    default: throw new Error(`Unexpected phase ${state.phase}`)
   }
  }
+ expect(finalRounds).toBe(1)
  expect(state.phase).toBe('results')
  expect(state.match?.battleRound).toBe(opponents===1?8:9)
  expect(state.match?.arena.every(cell=>cell.owner)).toBe(true)

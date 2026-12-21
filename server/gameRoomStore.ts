@@ -1,3 +1,4 @@
+import { lastCellWinner, territoryScores } from '../shared/territories'
 import { PACING } from '../shared/pacing'
 import { numericDuel } from '../shared/battleRules'
 import crypto from 'node:crypto'
@@ -19,14 +20,6 @@ const PLAYER_COLORS = ['#b55239', '#6f8d32', '#58758f']
 const ROOM_SIZE = 3
 const ANSWER_MS = 20000
 const MAX_BATTLE_ROUNDS = 9
-const SCORE_VALUES = {
-  mcCorrect: 10,
-  numericWin: 15,
-  numericExactBonus: 5,
-  capture: 20,
-  lostTerritory: -20,
-  hold: 5,
-} as const
 const QUESTION_BANK_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../question_bank')
 const BANK = [QUESTION_BANK_DIR, path.join(QUESTION_BANK_DIR, 'question_text'), path.join(QUESTION_BANK_DIR, 'question_num')]
   .flatMap(directory => (fs.existsSync(directory) ? fs.readdirSync(directory) : [])
@@ -78,8 +71,8 @@ function playerIds(room: MultiplayerGameState): string[] {
   return room.players.filter((player) => !player.botReplacementFor).map((player) => player.id)
 }
 
-function blankScores(room: MultiplayerGameState): Record<string, number> {
-  return Object.fromEntries(playerIds(room).map((id) => [id, 0]))
+function mapScores(room: MultiplayerGameState): Record<string, number> {
+  return territoryScores(playerIds(room), room.arena.map(cell => cell.ownerId))
 }
 
 function blankMcStats(room: MultiplayerGameState): Record<string, { correct: number; total: number }> {
@@ -295,10 +288,11 @@ export class GameRoomStore {
       throw new Error('Время ответа истекло')
     }
     if (!['expansion', 'battle-warmup', 'battle-number'].includes(room.phase) || !expectedAnswerers(room).includes(playerId)) throw new Error('Сейчас вы не можете отвечать')
-    if (!Number.isFinite(answer) || (room.phase !== 'battle-number' && (!Number.isInteger(answer) || answer < 0 || answer >= (room.currentQuestion?.options.length ?? 0)))) throw new Error('Некорректный ответ')
+    if (!Number.isFinite(answer) || (room.currentQuestion?.type !== 'numeric' && (!Number.isInteger(answer) || answer < 0 || answer >= (room.currentQuestion?.options.length ?? 0)))) throw new Error('Некорректный ответ')
     if (room.answers[playerId] !== undefined) return room
     room.answers[playerId] = answer
-    room.answerTimes[playerId] = Date.now()
+    // Preserve receipt order even for two submissions in the same millisecond.
+    room.answerTimes[playerId] = Math.max(Date.now(), ...Object.values(room.answerTimes).map(time => time + 1))
     if (expectedAnswerers(room).every((id) => room.answers[id] !== undefined)) {
       this.finishAnswering(room.roomId)
       return room
@@ -326,9 +320,11 @@ export class GameRoomStore {
     if (room.turnQueue[0] !== playerId) throw new Error('Сейчас ход другого игрока')
     if (cell.ownerId) throw new Error('Сота уже занята')
     cell.ownerId = playerId
-    room.scores[playerId] = (room.scores[playerId] ?? 0) + SCORE_VALUES.capture
+    room.scores = mapScores(room)
     room.turnQueue.shift()
-    if (room.turnQueue.length === 0 || room.arena.every(cell => cell.ownerId)) {
+    if (room.arena.filter(cell => !cell.ownerId).length === 1) {
+      this.startLastCell(room)
+    } else if (room.turnQueue.length === 0 || room.arena.every(cell => cell.ownerId)) {
       room.phase = 'expansion-between'
       room.activePlayerId = null
       room.availableHexes = []
@@ -399,18 +395,46 @@ export class GameRoomStore {
       disconnectedAt: null,
     })
     room.updatedAt = Date.now()
-    room.scores = blankScores(room)
+    room.scores = mapScores(room)
     room.mcStats = blankMcStats(room)
     return room
   }
 
+  private startLastCell(room: MultiplayerGameState): void {
+    const question = pickNumericQuestion(room.usedQuestionIds, room.settings.categories)
+    room.phase = 'expansion'
+    room.round += 1
+    room.currentQuestion = { id: question.id, category: 'Последняя сота', type: 'numeric', prompt: question.prompt, options: [], unit: question.unit }
+    room.usedQuestionIds.push(question.id)
+    this.questionAnswers.set(room.roomId, question.answer)
+    room.turnQueue = []
+    room.activePlayerId = null
+    room.availableHexes = []
+    room.answers = {}
+    room.answerTimes = {}
+    room.roundResult = null
+    room.timerEndsAt = Date.now() + ANSWER_MS
+  }
+
   private finishExpansionQuestion(room: MultiplayerGameState): MultiplayerGameState {
+    if (room.currentQuestion?.type === 'numeric') {
+      const correct = this.questionAnswers.get(room.roomId)!
+      const winner = lastCellWinner(playerIds(room), correct, room.answers, room.answerTimes)
+      const last = room.arena.find(cell => !cell.ownerId)
+      if (winner && last) last.ownerId = winner
+      room.scores = mapScores(room)
+      room.roundResult = { correctNumber: correct, numericWinnerId: winner, correctPlayerIds: [], exactBonusPlayerIds: [] }
+      room.phase = 'expansion-review'
+      room.timerEndsAt = Date.now() + PACING.numericReview
+      room.updatedAt = Date.now()
+      void this.persist(room)
+      return room
+    }
     const correct = this.questionAnswers.get(room.roomId)
     const correctPlayerIds = playerIds(room).filter((id) => room.answers[id] === correct)
     for (const id of playerIds(room)) {
       const stat = room.mcStats[id] ?? { correct: 0, total: 0 }
       room.mcStats[id] = { correct: stat.correct + (correctPlayerIds.includes(id) ? 1 : 0), total: stat.total + 1 }
-      if (correctPlayerIds.includes(id)) room.scores[id] = (room.scores[id] ?? 0) + SCORE_VALUES.mcCorrect
     }
     room.turnQueue = correctPlayerIds.sort((left, right) => (room.answerTimes[left] ?? 0) - (room.answerTimes[right] ?? 0))
     room.roundResult = { correctOption: correct, correctPlayerIds, exactBonusPlayerIds: [] }
@@ -442,6 +466,7 @@ export class GameRoomStore {
   }
 
   private advanceExpansionCapture(room: MultiplayerGameState): void {
+    if (room.arena.filter(cell => !cell.ownerId).length === 1) return this.startLastCell(room)
     while (room.turnQueue.length > 0) {
       const active = room.turnQueue[0]
       const available = availableCells(room.arena, active)
@@ -463,6 +488,8 @@ export class GameRoomStore {
         return
       }
       room.phase = 'battle-select'
+      room.timerEndsAt = null
+      room.roundResult = null
       room.activePlayerId = attacker
       room.availableHexes = attackTargets(room.arena, attacker).map((cell) => cellKey(cell.row, cell.col))
       room.battleRound = 0
@@ -482,7 +509,7 @@ export class GameRoomStore {
     room.usedQuestionIds = [...(room.usedQuestionIds ?? []), room.currentQuestion.id]
     room.answers = {}
     room.answerTimes = {}
-    if (Object.keys(room.scores).length === 0) room.scores = blankScores(room)
+    room.scores = mapScores(room)
     if (Object.keys(room.mcStats).length === 0) room.mcStats = blankMcStats(room)
     room.turnQueue = []
     room.availableHexes = []
@@ -501,33 +528,20 @@ export class GameRoomStore {
     const defender = room.selectedAttack.ownerId
     const correct = this.questionAnswers.get(room.roomId)
     const result = numericDuel(typeof room.answers[attacker] === 'number' ? room.answers[attacker] as number : null, typeof room.answers[defender] === 'number' ? room.answers[defender] as number : null, Number(correct))
-    const exactBonusPlayerIds = [result.attackerExact ? attacker : null, result.defenderExact ? defender : null].filter((id): id is string => id !== null)
     if (result.replay) {
-      for (const id of exactBonusPlayerIds) room.scores[id] += SCORE_VALUES.numericExactBonus
       room.phase = 'battle-review'
-      room.roundResult = { correctPlayerIds: [], correctNumber: correct, exactBonusPlayerIds }
+      room.roundResult = { correctPlayerIds: [], correctNumber: correct, exactBonusPlayerIds: [] }
       room.timerEndsAt = Date.now() + PACING.numericReview
       room.updatedAt = Date.now()
       void this.persist(room)
       return room
     }
     const winner = result.winner === 'attacker' ? attacker : result.winner === 'defender' ? defender : undefined
-    if (winner) {
-      room.scores[winner] = (room.scores[winner] ?? 0) + SCORE_VALUES.numericWin
-      for (const id of exactBonusPlayerIds) room.scores[id] = (room.scores[id] ?? 0) + SCORE_VALUES.numericExactBonus
-      if (winner === attacker) {
-        const cell = room.arena.find((candidate) => candidate.row === room.selectedAttack?.row && candidate.col === room.selectedAttack?.col)
-        if (cell) {
-          room.scores[defender] = (room.scores[defender] ?? 0) + SCORE_VALUES.lostTerritory
-          room.scores[attacker] = (room.scores[attacker] ?? 0) + SCORE_VALUES.capture
-          cell.ownerId = attacker
-        }
-      } else {
-        room.scores[defender] = (room.scores[defender] ?? 0) + SCORE_VALUES.hold
-      }
+    if (winner === attacker) {
+      const cell = room.arena.find(candidate => candidate.row === room.selectedAttack?.row && candidate.col === room.selectedAttack?.col)
+      if (cell) cell.ownerId = attacker
     }
-    if (!winner) room.scores[defender] += SCORE_VALUES.hold
-    room.roundResult = { correctPlayerIds: [], numericWinnerId: winner, correctNumber: correct, exactBonusPlayerIds }
+    room.roundResult = { correctPlayerIds: [], numericWinnerId: winner, correctNumber: correct, exactBonusPlayerIds: [] }
     return this.resolveBattle(room, winner)
   }
 
@@ -537,7 +551,6 @@ export class GameRoomStore {
     for (const id of expectedAnswerers(room)) {
       const stat = room.mcStats[id] ?? { correct: 0, total: 0 }
       room.mcStats[id] = { correct: stat.correct + Number(correctPlayerIds.includes(id)), total: stat.total + 1 }
-      if (correctPlayerIds.includes(id)) room.scores[id] += SCORE_VALUES.mcCorrect
     }
     room.roundResult = { correctOption: correct, correctPlayerIds, exactBonusPlayerIds: [] }
     room.phase = 'battle-review'
@@ -549,6 +562,7 @@ export class GameRoomStore {
 
   private resolveBattle(room: MultiplayerGameState, winner?: string): MultiplayerGameState {
     room.roundResult = { ...room.roundResult!, battleWinnerId: winner }
+    room.scores = mapScores(room)
     room.phase = 'battle-result'
     room.timerEndsAt = Date.now() + PACING.battleMap + (room.roundResult.correctNumber !== undefined ? PACING.numericReview : 0)
     room.updatedAt = Date.now()
@@ -581,9 +595,7 @@ export class GameRoomStore {
         const winner = correctIds.includes(attacker) ? attacker : defender
         if (winner === attacker) {
           room.arena.find(cell => cell.row === room.selectedAttack!.row && cell.col === room.selectedAttack!.col)!.ownerId = attacker
-          room.scores[attacker] += SCORE_VALUES.capture
-          room.scores[defender] += SCORE_VALUES.lostTerritory
-        } else room.scores[defender] += SCORE_VALUES.hold
+        }
         return this.resolveBattle(room, winner)
       }
     } else if (room.phase === 'battle-result') return this.nextBattle(room)
@@ -611,6 +623,8 @@ export class GameRoomStore {
         return room
       }
       room.phase = 'battle-select'
+      room.timerEndsAt = null
+      room.roundResult = null
       room.activePlayerId = attackerNext
       room.availableHexes = attackTargets(room.arena, attackerNext).map((cell) => cellKey(cell.row, cell.col))
     }

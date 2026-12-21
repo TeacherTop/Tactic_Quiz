@@ -159,8 +159,8 @@ describe('GameRoomStore', () => {
     store.submitAnswer(room.roomId, attacker, correct)
     vi.setSystemTime(200)
     const resolved = store.submitAnswer(room.roomId, defender, correct + 1)
-    expect(resolved.scores[attacker]).toBe(50)
-    expect(resolved.scores[defender]).toBe(-10)
+    expect(resolved.scores[attacker]).toBe(200)
+    expect(resolved.scores[defender]).toBe(0)
     expect(resolved.arena.find((cell) => cell.row === 1 && cell.col === 0)?.ownerId).toBe(attacker)
     expect(battle.phase).toBe('battle-result')
     vi.setSystemTime(room.timerEndsAt!)
@@ -252,7 +252,7 @@ it.each([2, 3] as const)('completes a full match with %i friends', count => {
   expect(room.status).toBe('finished')
   expect(room.battleRound).toBe(count === 2 ? 8 : 9)
   expect(room.arena.every(cell => cell.ownerId)).toBe(true)
-  expect(Object.values(room.scores).every(Number.isFinite)).toBe(true)
+  for (const p of room.players) expect(room.scores[p.id]).toBe(100 * room.arena.filter(cell => cell.ownerId === p.id).length)
   vi.useRealTimers()
 })
 
@@ -292,6 +292,8 @@ it.each([
     expect(room.phase).toBe('battle-result')
     expect(room.roundResult?.battleWinnerId).toBe(outcome === 'a' ? attacker : defender)
     expect(room.arena[1].ownerId).toBe(outcome === 'a' ? attacker : defender)
+    expect(room.scores[attacker]).toBe(outcome === "a" ? 200 : 100)
+    expect(room.scores[defender]).toBe(outcome === "a" ? 0 : 100)
     // Keep the original defender for the result animation after a capture.
     expect(room.selectedAttack?.ownerId).toBe(defender)
     expect(room.timerEndsAt! - Date.now()).toBe(2500)
@@ -327,8 +329,8 @@ it('starts a fresh numeric question when both opponents are exact, regardless of
  expect(room.arena[1].ownerId).toBe(guest.playerId)
  expect(room.answers).toEqual({})
  expect(room.answerTimes).toEqual({})
- expect(room.scores[attacker]).toBe(before[attacker]+5)
- expect(room.scores[guest.playerId]).toBe(before[guest.playerId]+5)
+ expect(room.scores[attacker]).toBe(before[attacker])
+ expect(room.scores[guest.playerId]).toBe(before[guest.playerId])
  expect(room.timerEndsAt! - Date.now()).toBe(20000)
 })
 
@@ -349,4 +351,40 @@ it('starts battle immediately after the final expansion capture in a duel', () =
   const next = store.completeCapturePause(room.roomId)
   expect(next.phase).toBe('battle-select')
   expect(next.arena.every(cell => cell.ownerId)).toBe(true)
+})
+
+it.each([2, 3])('interrupts the queue for the last cell and awards the first exact answer among %i players', count => {
+  vi.useFakeTimers()
+  const store = new GameRoomStore()
+  const { state: room } = store.createRoom(user(101))
+  for (let i = 1; i < count; i++) store.joinRoom(room.roomCode, user(101 + i), 'guest-' + i)
+  store.startGame(room.roomId)
+  const ids = room.players.map(p => p.id)
+  room.arena.forEach((cell, i) => { cell.ownerId = i < 2 ? null : ids[i % count] })
+  room.phase = 'expansion-capture'
+  room.turnQueue = [...ids]
+  room.activePlayerId = ids[0]
+  const [next, last] = room.arena
+  room.availableHexes = [`${next.row}:${next.col}`]
+  store.selectHex(room.roomId, ids[0], next.row, next.col)
+  expect(room.currentQuestion?.type).toBe('numeric')
+  expect(room.turnQueue).toEqual([])
+  expect(room.timerEndsAt! - Date.now()).toBe(20000)
+  vi.advanceTimersByTime(20000)
+  store.finishAnswering(room.roomId)
+  expect(last.ownerId).toBeNull()
+  vi.setSystemTime(room.timerEndsAt!)
+  store.beginCapture(room.roomId)
+  expect(room.currentQuestion?.type).toBe('numeric')
+  const correct = (store as unknown as { questionAnswers: Map<string, number> }).questionAnswers.get(room.roomId)!
+  const first = ids.at(-1)!
+  const before = { ...room.scores }
+  store.submitAnswer(room.roomId, first, correct)
+  for (const id of ids.slice(0, -1)) store.submitAnswer(room.roomId, id, correct)
+  expect(last.ownerId).toBe(first)
+  expect(room.scores).toEqual({ ...before, [first]: before[first] + 100 })
+  expect(room.roundResult?.numericWinnerId).toBe(first)
+  vi.setSystemTime(room.timerEndsAt!)
+  store.beginCapture(room.roomId)
+  expect(room.phase).toBe('battle-select')
 })

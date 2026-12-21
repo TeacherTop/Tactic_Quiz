@@ -637,3 +637,37 @@
   #root .numeric-review .numeric-result-card, .hit-scale i { animation:none; }
   .hit-scale .bullseye::after { display:none; }
 }
+
+.skirmish { filter:drop-shadow(0 2px 1px #60280d66); }
+.skirmish.attack { --impact:1.04s; }
+.skirmish.capture { --impact:.52s; }
+.skirmish.defend { --impact:.33s; }
+@media (prefers-reduced-motion:no-preference) {
+  .skirmish .impact-ring { animation:battle-ring .68s var(--impact) ease-out both; }
+  .skirmish .impact-ray { animation:battle-rays .63s var(--impact) ease-out both; }
+  .skirmish .clash { animation:battle-emblem .65s 1s both; }
+  .skirmish .guard { animation:battle-emblem 1.95s .25s both; }
+  .skirmish .claim { animation:raise-flag 1.94s .36s both; }
+}
+@keyframes battle-ring {
+  from { transform:scale(.4); opacity:0; }
+  24% { opacity:1; }
+  to { transform:scale(1.48); opacity:0; }
+}
+@keyframes battle-rays {
+  from { opacity:0; transform:translateY(12px); }
+  35% { opacity:1; }
+  to { opacity:0; transform:translateY(-13px); }
+}
+@keyframes battle-emblem {
+  from { opacity:0; transform:scale(.25) rotate(-12deg); }
+  18% { opacity:1; transform:scale(1.16); }
+  32%,80% { opacity:1; transform:scale(1); }
+  to { opacity:0; transform:scale(.85); }
+}
+@keyframes raise-flag {
+  from { opacity:0; transform:translateY(-28px); }
+  16% { opacity:1; transform:translateY(3px); }
+  24%,78% { opacity:1; transform:translateY(0); }
+  to { opacity:0; transform:translateY(-13px); }
+}
