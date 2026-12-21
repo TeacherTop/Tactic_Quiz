@@ -1,3 +1,5 @@
+import { AttackDial } from './components/AttackDial'
+import { PACING } from '../shared/pacing'
 import { BadgeIcon, GameHeading } from './components/GameHeading'
 import { Character } from './components/Character'
 import { numericDuel } from '../shared/battleRules'
@@ -38,7 +40,7 @@ type Phase = 'home' | 'expansion' | 'expansion-review' | 'expansion-capture' | '
 const MAX_BATTLE_ROUNDS = 9
 const DUEL_BATTLE_ROUNDS = 8
 const ANNOUNCEMENT_MS = 4500
-const ROUND_RESULT_MS = 2000
+
 const BOT_FALLBACK_BUFFER_MS = 500
 const PLAYER_IDS: PlayerId[] = ['you', 'alex', 'marina']
 type Answers = Record<PlayerId, number | null>
@@ -752,8 +754,8 @@ export default function App() {
   const [menuNotice] = useState('')
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [paused, setPaused] = useState(false)
-  const [announcement, setAnnouncement] = useState(true)
-  const [roundResult, setRoundResult] = useState<RoundResult | null>(null)
+  const [announcedKey, setAnnouncedKey] = useState('')
+  const [reviewedResult, setReviewedResult] = useState<RoundResult | null>(null)
   const [homeScreen, setHomeScreen] = useState<'menu' | 'stats' | 'ranked' | 'friends' | 'history' | 'bot-settings'>(() => getInviteRoomCode() ? 'friends' : 'menu')
   const recordedMatch = useRef(false)
   const { phase, match, completedRoundResult } = state
@@ -766,7 +768,7 @@ export default function App() {
     const questions = questionsForTopics(LOCALIZED_QUIZ_QUESTIONS, botSettings.categories)
     if (!questions.length) return
     updateBotSettings(botSettings)
-    setSettingsOpen(false); setHomeScreen('menu'); setPaused(false); setAnnouncement(false)
+    setSettingsOpen(false); setHomeScreen('menu'); setPaused(false); setAnnouncedKey('')
     recordedMatch.current = false
     dispatch({ type: 'start', settings: { ...botSettings, categories: [...botSettings.categories] }, questions })
   }
@@ -799,22 +801,22 @@ export default function App() {
     },
   })
   const shouldAnnounce = questionPhase && phase !== 'expansion' && Boolean(match)
+  const roundResult = phase !== 'expansion-review' && completedRoundResult !== reviewedResult ? completedRoundResult : null
   const timedPhase = (phase === 'expansion' ? timeline.questionAcceptsAnswers : questionPhase) && !roundResult
   const announcementKey = match ? `${phase}-${match.expansionRound}-${match.battleRound}-${match.target?.row ?? ''}-${match.target?.col ?? ''}-${match.usedNumericQuestionIds.length}` : 'home'
+  const announcement = shouldAnnounce && !roundResult && announcedKey !== announcementKey
   useEffect(() => {
-    if (!shouldAnnounce) return
-    setAnnouncement(true)
-    const id = window.setTimeout(() => setAnnouncement(false), ANNOUNCEMENT_MS)
+    if (!announcement || paused) return
+    const id = window.setTimeout(() => setAnnouncedKey(announcementKey), ANNOUNCEMENT_MS)
     return () => window.clearTimeout(id)
-  }, [announcementKey, shouldAnnounce])
+  }, [announcementKey, announcement, paused])
   useEffect(() => {
-    if (phase === 'expansion-review') return
-    if (!completedRoundResult) return
-    setRoundResult(completedRoundResult)
-    const id = window.setTimeout(() => setRoundResult(null), ROUND_RESULT_MS)
+    if (!roundResult || paused) return
+    const duration = roundResult.kind === 'numeric' ? PACING.numericReview : PACING.quizReview
+    const id = window.setTimeout(() => setReviewedResult(roundResult), duration)
     return () => window.clearTimeout(id)
-  }, [completedRoundResult, phase])
-  const timerKey = match ? `${phase}-${match.expansionRound}-${match.battleRound}-${match.target?.row ?? ''}-${match.target?.col ?? ''}-${match.usedNumericQuestionIds.length}` : 'none'
+  }, [roundResult, paused])
+  const timerKey = announcementKey
   const remainingMs = useCountdown(timedPhase, QUIZ_TIME_MS, () => {
     if (phase === 'expansion') {
       timeline.finishInput()
@@ -870,7 +872,7 @@ export default function App() {
     }
     if (phase === 'battle-select' && PLAYER_BY_ID[match.attacker].kind === 'bot') {
       const target = pickRandom(getAttackTargets(match.arena, match.attacker), 1)[0]
-      if (target) schedule(() => dispatch({ type: 'select-attack', row: target.row, col: target.col }), 900)
+      if (target) schedule(() => dispatch({ type: 'select-attack', row: target.row, col: target.col }), PACING.botAttack)
     }
     if (phase === 'battle-warmup' && match.defender) {
       [match.attacker, match.defender]
@@ -892,10 +894,10 @@ export default function App() {
   }, [phase, paused, announcement, roundResult, timeline.questionAcceptsAnswers, match?.expansionRound, match?.battleRound, match?.target?.row, match?.target?.col, match?.numericQuestion.id, match?.usedNumericQuestionIds.length])
 
   useEffect(() => {
-    if (paused || !['battle-approach', 'battle-result'].includes(phase)) return
-    const id = window.setTimeout(() => dispatch({ type: phase === 'battle-approach' ? 'finish-battle-approach' : 'finish-battle-result' }), phase === 'battle-approach' ? 1000 : ROUND_RESULT_MS + 2500)
+    if (paused || roundResult || !['battle-approach', 'battle-result'].includes(phase)) return
+    const id = window.setTimeout(() => dispatch({ type: phase === 'battle-approach' ? 'finish-battle-approach' : 'finish-battle-result' }), phase === 'battle-approach' ? PACING.approach : PACING.battleMap)
     return () => window.clearTimeout(id)
-  }, [phase, paused])
+  }, [phase, paused, roundResult])
 
   const togglePause = () => {
     setSettingsOpen(false)
@@ -951,7 +953,7 @@ export default function App() {
   return <div className={`arena ${phase === 'home' ? '' : `game-shell game-phase-${phase}`}`}>
     {phase !== 'home' ? <header className="topbar">
       <div><p className="kicker">Арена</p><h1>Ближе всех</h1></div>
-      {match ? <div className="topbar-tools"><TurnIndicator playerIds={match.playerIds} activePlayer={activeTurn} /><PhaseBadge phase={phase} match={match} /><PlayerDock playerIds={match.playerIds} scores={match.scores} highlight={activeTurn} badges={{ [match.attacker]: phase.startsWith('battle') ? 'атакует' : undefined }} /><div className={`settings-menu${settingsOpen ? ' is-open' : ''}`}><button type="button" className="settings-button" aria-label="Настройки" aria-expanded={settingsOpen} onClick={() => setSettingsOpen((open) => !open)}><span aria-hidden="true">⚙</span></button>{settingsOpen ? <div className="settings-popover"><button type="button" className="pause-button" onClick={togglePause}>{paused ? 'Продолжить' : 'Приостановить игру'}</button><button type="button" className="exit-button" onClick={exitGame}>Выйти из игры</button></div> : null}</div></div> : null}
+      {match ? <div className="topbar-tools"><PhaseBadge phase={phase} match={match} /><PlayerDock playerIds={match.playerIds} scores={match.scores} highlight={activeTurn} badges={{ [match.attacker]: phase.startsWith('battle') ? 'атакует' : undefined }} /><div className={`settings-menu${settingsOpen ? ' is-open' : ''}`}><button type="button" className="settings-button" aria-label="Настройки" aria-expanded={settingsOpen} onClick={() => setSettingsOpen((open) => !open)}><span aria-hidden="true">⚙</span></button>{settingsOpen ? <div className="settings-popover"><button type="button" className="pause-button" onClick={togglePause}>{paused ? 'Продолжить' : 'Приостановить игру'}</button><button type="button" className="exit-button" onClick={exitGame}>Выйти из игры</button></div> : null}</div></div> : null}
     </header> : null}
     <main className="stage">
       {phase === 'home' && homeScreen === 'stats' ? <StatsScreen stats={readPveStats()} onBack={() => setHomeScreen('menu')} onHistory={() => setHomeScreen('history')} /> : null}
@@ -961,8 +963,8 @@ export default function App() {
       {phase === 'home' && homeScreen === 'bot-settings' ? <BotGameSettings settings={botSettings} topics={BOT_TOPICS.map(name => ({ name, count: [...LOCALIZED_QUIZ_QUESTIONS, ...LOCALIZED_NUMERIC_QUESTIONS].filter(q => (q.category ?? 'Общие знания') === name).length }))} onChange={updateBotSettings} onStart={startMatch} onBack={() => setHomeScreen('menu')} /> : null}
       {phase === 'home' && homeScreen === 'menu' ? <MenuScreen notice={menuNotice} onStart={openBotSettings} onStats={() => setHomeScreen('stats')} onRanked={() => setHomeScreen('ranked')} onFriends={() => setHomeScreen('friends')} /> : null}
       <AnimatePresence mode="wait">
-        {match && !(phase === 'battle-result' && roundResult) && (timeline.mapVisible || (phase !== 'home' && phase !== 'results' && phase !== 'expansion' && !questionPhase)) ? <motion.div key="map" className={`map-stage ${timeline.mapReturning ? 'is-returning' : ''}`} initial={{ opacity: 0.5, y: 10, filter: 'blur(10px)' }} animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }} exit={{ opacity: 0, y: -10, filter: 'blur(10px)' }} transition={{ duration: Math.max(ANIMATION_TIMINGS.minTransition, timeline.mapReturning ? ANIMATION_TIMINGS.mapReturn : ANIMATION_TIMINGS.minTransition) / 1000 }}><MapActionBanner phase={phase} match={match} />{phase.startsWith('battle-') ? <BotBattleMap match={match} phase={phase} onChoose={(row, col) => dispatch({ type: 'select-attack', row, col })} /> : <ArenaGrid cells={match.arena} activePlayer={phase === 'expansion-capture' && match.pendingCapture === 'you' ? 'you' : null} selectableKeys={battleTargetKeys} lastCapturedKey={match.lastCapturedKey} onCapture={(row, col) => phase === 'battle-select' ? dispatch({ type: 'select-attack', row, col }) : dispatch({ type: 'capture-expansion', row, col })} />}</motion.div> : null}
-        {((phase === 'expansion' && timeline.questionVisible) || (questionPhase && phase !== 'expansion' && !announcement)) ? <motion.div key="question" className={`question-stage ${timeline.inputExiting ? 'is-exiting' : ''}`} initial={{ opacity: 0, y: 50 }} animate={{ opacity: timeline.inputExiting ? 0 : 1, y: timeline.inputExiting ? -12 : 0 }} exit={{ opacity: 0, y: -18 }} transition={{ duration: (timeline.inputExiting ? ANIMATION_TIMINGS.inputExit : ANIMATION_TIMINGS.questionEnter) / 1000 }}>
+        {match && !roundResult && (timeline.mapVisible || (phase !== 'home' && phase !== 'results' && phase !== 'expansion' && !questionPhase)) ? <motion.div key="map" className={`map-stage ${timeline.mapReturning ? 'is-returning' : ''}`} initial={{ opacity: 0.5, y: 10, filter: 'blur(10px)' }} animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }} exit={{ opacity: 0, y: -10, filter: 'blur(10px)' }} transition={{ duration: Math.max(ANIMATION_TIMINGS.minTransition, timeline.mapReturning ? ANIMATION_TIMINGS.mapReturn : ANIMATION_TIMINGS.minTransition) / 1000 }}><MapActionBanner phase={phase} match={match} />{phase.startsWith('battle-') ? <BotBattleMap match={match} phase={phase} onChoose={(row, col) => dispatch({ type: 'select-attack', row, col })} /> : <ArenaGrid cells={match.arena} activePlayer={phase === 'expansion-capture' && match.pendingCapture === 'you' ? 'you' : null} selectableKeys={battleTargetKeys} lastCapturedKey={match.lastCapturedKey} onCapture={(row, col) => phase === 'battle-select' ? dispatch({ type: 'select-attack', row, col }) : dispatch({ type: 'capture-expansion', row, col })} />}</motion.div> : null}
+        {((phase === 'expansion' && timeline.questionVisible) || (questionPhase && phase !== 'expansion' && !announcement && !roundResult)) ? <motion.div key="question" className={`question-stage ${timeline.inputExiting ? 'is-exiting' : ''}`} initial={{ opacity: 0, y: 50 }} animate={{ opacity: timeline.inputExiting ? 0 : 1, y: timeline.inputExiting ? -12 : 0 }} exit={{ opacity: 0, y: -18 }} transition={{ duration: (timeline.inputExiting ? ANIMATION_TIMINGS.inputExit : ANIMATION_TIMINGS.questionEnter) / 1000 }}>
           {phase === 'expansion' && match ? <>{expansionQueuePosition >= 0 ? <p className="queue-status">Ты в очереди захвата: {expansionQueuePosition + 1}-й</p> : null}{humanQuestion(match.expansionQuestion, match.expansionAnswers, 'expansion')}{match.expansionAnswers.you !== null && !expansionAllAnswered ? <p className="timeline-status">Ожидание соперников...</p> : null}</> : null}
           {phase === 'expansion-final' && match ? match.finalParticipants.includes('you') ? <FinalRoundPanel match={match} remainingMs={remainingMs} locked={finalHumanLocked || paused} onAnswer={(value) => dispatch({ type: 'answer-final', id: 'you', value, answeredAt: performance.now() })} /> : <BotWaiting remainingMs={remainingMs} /> : null}
           {phase === 'battle-warmup' && match && match.defender ? <><DuelLine attacker={match.attacker} defender={match.defender} />{match.attacker === 'you' || match.defender === 'you' ? humanQuestion(match.warmupQuestion, match.warmupAnswers, 'warmup') : <BotWaiting remainingMs={remainingMs} />}</> : null}
@@ -970,7 +972,7 @@ export default function App() {
         </motion.div> : null}
       </AnimatePresence>
       {phase === 'expansion' && (timeline.step === 'announcing' || timeline.step === 'pre-timer') ? <TimelineOverlay><RoundAnnouncement phase={phase} match={match} /></TimelineOverlay> : null}
-      {announcement && questionPhase && phase !== 'expansion' ? <RoundAnnouncement phase={phase} match={match} /> : null}
+      {announcement ? <RoundAnnouncement phase={phase} match={match} /> : null}
       {paused ? <PauseOverlay onResume={togglePause} /> : null}
       {timeline.resultVisible && completedRoundResult?.kind === 'quiz' ? <RoundResultOverlay result={completedRoundResult} humanCorrect={match?.expansionAnswers.you === completedRoundResult.question.correctIndex} /> : null}
       {roundResult ? <RoundResultOverlay result={roundResult} /> : null}
@@ -1002,7 +1004,7 @@ function MapActionBanner({ phase, match }: { phase: Phase; match: Match }) {
   if (phase === 'battle-select') {
     const player = PLAYER_BY_ID[match.attacker]
     return <div className="map-action-banner is-battle" style={{ ['--accent' as string]: player.accent }}>
-      <span>⚔</span>
+      <AttackDial players={match.playerIds.map(id => PLAYER_BY_ID[id])} attacker={player.id} />
       <div><strong>{match.attacker === 'you' ? 'Выбери цель атаки' : `${player.name} готовит атаку`}</strong><small>Доступные вражеские соты подсвечены на карте</small></div>
     </div>
   }
@@ -1099,16 +1101,33 @@ function RoundReveal({ result, team, humanCorrect }: { result: RoundDisplay; tea
       return { ...player, value, distance, exact: value !== null && isExactNumericHit(value, result.question.answer) }
     })
     .sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity))
-  return <motion.div className="round-result-overlay" initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }}><section className="round-result-card"><div className="round-heading"><BadgeIcon kind="accuracy"/>Числовая дуэль</div><h2>Правильный ответ: {result.question.answer}</h2><div className="numeric-result-cards">{rows.map((row, index) => <article key={row.id} className={`numeric-result-card ${index === 0 ? 'is-winner' : ''} ${row.exact ? 'has-exact-bonus' : ''}`} style={{ ['--accent' as string]: row.accent }}><Character color={row.accent}/><strong>{row.name}</strong><span>{row.value === null ? 'нет ответа' : row.value}</span><small>{row.distance === null ? '—' : `Отклонение: ${row.value! - result.question.answer > 0 ? '+' : ''}${row.value! - result.question.answer}`}</small>{row.exact ? <em>Бонус за точный ответ: +5</em> : null}</article>)}</div></section></motion.div>
-}
-
-function TurnIndicator({ activePlayer, playerIds }: { activePlayer: PlayerId | null; playerIds: PlayerId[] }) {
-  return <div className="turn-indicator" aria-label={activePlayer ? `Ход: ${PLAYER_BY_ID[activePlayer].name}` : 'Ход не выбран'}>
-    <svg viewBox="0 0 40 40" role="img" aria-hidden="true">
-      {playerIds.map((id, index) => <circle key={id} cx={playerIds.length === 2 ? 12 + index * 16 : 8 + index * 12} cy="20" r={activePlayer === id ? 7 : 5} fill={PLAYER_BY_ID[id].accent} opacity={activePlayer === id ? 1 : 0.4} />)}
-    </svg>
-    <span>{activePlayer ? PLAYER_BY_ID[activePlayer].name : 'Ожидание'}</span>
-  </div>
+  const target = result.question.answer
+  const spread = Math.max(1, ...rows.map(row => row.distance ?? 0))
+  const markers = rows.filter(row => row.value !== null)
+  return <motion.div className="round-result-overlay" initial={{ opacity: 0, y: 18 }}
+    animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45 }}>
+    <section className="round-result-card numeric-review">
+      <div className="round-heading"><BadgeIcon kind="accuracy"/>Числовая дуэль</div>
+      <h2>Правильный ответ <b>{target}</b></h2>
+      <div className="hit-scale" aria-hidden="true">
+        {markers.map((row, i) => row.value !== null && <i key={row.id}
+          className={row.exact ? 'bullseye' : ''}
+          style={{ left: (50 + 45 * (row.value - target) / spread) + '%',
+            top: (50 + (row.exact && markers[1]?.exact !== true ? 0 : (i - (markers.length - 1) / 2) * 21)) + '%',
+            backgroundColor: row.accent, animationDelay: (0.32 + i * 0.32) + 's' }} />)}
+      </div>
+      <div className="numeric-result-cards">
+        {rows.map((row, index) => <article key={row.id}
+          className={`numeric-result-card ${row.distance !== null && row.distance === rows[0].distance ? 'is-winner' : ''} ${row.exact ? 'has-exact-bonus' : ''}`}
+          style={{ ['--accent' as string]: row.accent, animationDelay: (0.84 + index * 0.32) + 's' }}>
+          <Character color={row.accent}/><strong>{row.name}</strong>
+          <span>{row.value ?? 'нет ответа'}</span>
+          {row.exact ? <em>Точно! +{SCORE_VALUES.numericExactBonus}</em>
+            : row.value !== null && <small>Отклонение: {row.value > target ? '+' : ''}{row.value - target}</small>}
+        </article>)}
+      </div>
+    </section>
+  </motion.div>
 }
 
 function DuelLine({ attacker, defender }: { attacker: PlayerId; defender: PlayerId }) {
@@ -1501,7 +1520,7 @@ function OnlineGameView({ state, socket, viewerPlayerId, onBack }: { onBack: () 
   const asking = phase === 'expansion' || phase === 'battle-warmup' || phase === 'battle-number'
   const review = phase === 'expansion-review' || phase === 'battle-review'
   // Leave the end of the server's result window for the capture animation.
-  const numericReview = phase === 'battle-result' && result?.correctNumber !== undefined && remainingMs > 850
+  const numericReview = result?.correctNumber !== undefined && (phase === 'battle-review' || (phase === 'battle-result' && remainingMs > PACING.battleMap))
   const team = players.filter(p => !battle || p === attacker || p === defender).map(p => {
     const answer = state.answers[p.id]
     return { ...p, answer: typeof answer === 'number' ? answer : null }
@@ -1537,7 +1556,9 @@ function OnlineGameView({ state, socket, viewerPlayerId, onBack }: { onBack: () 
     </motion.div> : <motion.div className="map-stage" key="map"
       initial={{ opacity: 0.5, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: ANIMATION_TIMINGS.minTransition / 1000 }}>
       <div className="map-action-banner" style={{ ['--accent' as string]: active?.color }}>
-        {active && <span><Character color={active.color} /></span>}
+        {active && (phase === 'battle-select'
+          ? <AttackDial players={players} attacker={active.id} />
+          : <span><Character color={active.color} /></span>)}
         <div><strong>{message}</strong>
           {phase === 'expansion-capture' && myTurn && <small>Выбери соту с флажком</small>}
           {phase === 'battle-select' && myTurn && <small>Доступные цели выделены золотом</small>}

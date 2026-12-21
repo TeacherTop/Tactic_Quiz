@@ -1,3 +1,4 @@
+import { PACING } from '../shared/pacing'
 import { numericDuel } from '../shared/battleRules'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -355,7 +356,7 @@ export class GameRoomStore {
     room.answers = {}
     room.answerTimes = {}
     room.roundResult = null
-    room.timerEndsAt = Date.now() + 1000
+    room.timerEndsAt = Date.now() + PACING.approach
     room.updatedAt = Date.now()
     void this.persist(room)
     return room
@@ -414,7 +415,7 @@ export class GameRoomStore {
     room.turnQueue = correctPlayerIds.sort((left, right) => (room.answerTimes[left] ?? 0) - (room.answerTimes[right] ?? 0))
     room.roundResult = { correctOption: correct, correctPlayerIds, exactBonusPlayerIds: [] }
     room.phase = 'expansion-review'
-    room.timerEndsAt = Date.now() + 3500
+    room.timerEndsAt = Date.now() + PACING.quizReview
     room.activePlayerId = null
     room.updatedAt = Date.now()
     void this.persist(room)
@@ -503,14 +504,9 @@ export class GameRoomStore {
     const exactBonusPlayerIds = [result.attackerExact ? attacker : null, result.defenderExact ? defender : null].filter((id): id is string => id !== null)
     if (result.replay) {
       for (const id of exactBonusPlayerIds) room.scores[id] += SCORE_VALUES.numericExactBonus
-      const question = pickNumericQuestion([room.currentQuestion!.id], room.settings.categories)
-      room.currentQuestion = { id: question.id, category: 'Оба ответили точно · новая дуэль', type: 'numeric', prompt: question.prompt, options: [], unit: question.unit }
-      room.usedQuestionIds.push(question.id)
-      this.questionAnswers.set(room.roomId, question.answer)
-      room.answers = {}
-      room.answerTimes = {}
-      room.roundResult = null
-      room.timerEndsAt = Date.now() + ANSWER_MS
+      room.phase = 'battle-review'
+      room.roundResult = { correctPlayerIds: [], correctNumber: correct, exactBonusPlayerIds }
+      room.timerEndsAt = Date.now() + PACING.numericReview
       room.updatedAt = Date.now()
       void this.persist(room)
       return room
@@ -545,7 +541,7 @@ export class GameRoomStore {
     }
     room.roundResult = { correctOption: correct, correctPlayerIds, exactBonusPlayerIds: [] }
     room.phase = 'battle-review'
-    room.timerEndsAt = Date.now() + 2000
+    room.timerEndsAt = Date.now() + PACING.quizReview
     room.updatedAt = Date.now()
     void this.persist(room)
     return room
@@ -554,7 +550,7 @@ export class GameRoomStore {
   private resolveBattle(room: MultiplayerGameState, winner?: string): MultiplayerGameState {
     room.roundResult = { ...room.roundResult!, battleWinnerId: winner }
     room.phase = 'battle-result'
-    room.timerEndsAt = Date.now() + 2500
+    room.timerEndsAt = Date.now() + PACING.battleMap + (room.roundResult.correctNumber !== undefined ? PACING.numericReview : 0)
     room.updatedAt = Date.now()
     void this.persist(room)
     return room
@@ -570,9 +566,10 @@ export class GameRoomStore {
       const attacker = room.activePlayerId!
       const defender = room.selectedAttack!.ownerId!
       const correctIds = room.roundResult!.correctPlayerIds
-      if (correctIds.includes(attacker) && correctIds.includes(defender)) {
-        const question = pickNumericQuestion(room.usedQuestionIds, room.settings.categories)
-        room.currentQuestion = { id: question.id, category: 'Числовая дуэль', type: 'numeric', prompt: question.prompt, options: [], unit: question.unit }
+      const replay = room.roundResult!.correctNumber !== undefined
+      if (replay || (correctIds.includes(attacker) && correctIds.includes(defender))) {
+        const question = pickNumericQuestion(replay ? [room.currentQuestion!.id] : room.usedQuestionIds, room.settings.categories)
+        room.currentQuestion = { id: question.id, category: replay ? 'Ничья · новая дуэль' : 'Числовая дуэль', type: 'numeric', prompt: question.prompt, options: [], unit: question.unit }
         room.usedQuestionIds.push(question.id)
         this.questionAnswers.set(room.roomId, question.answer)
         room.phase = 'battle-number'

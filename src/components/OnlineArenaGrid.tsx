@@ -81,7 +81,7 @@ export function OnlineArenaGrid({ state, onChoose, viewerPlayerId, capturedKey }
         aria-label={`Воин: ${active.name}${lost ? ', атака отбита' : ''}`}
         initial={{ x: state.phase === 'battle-result' ? targetCenter[0] : originCenter[0], y: (state.phase === 'battle-result' ? targetCenter[1] : originCenter[1]) - 12, opacity: 1 }}
         animate={{ x: targetCenter[0], y: reducedMotion ? targetCenter[1] - 12 : state.phase === 'battle-approach' ? [originCenter[1] - 12, Math.min(originCenter[1], targetCenter[1]) - 65, targetCenter[1] - 12] : targetCenter[1] - 12, opacity: lost ? 0 : 1, scale: lost ? 0.25 : 1 }}
-        transition={{ duration: reducedMotion ? 0 : 0.8, opacity: { delay: reducedMotion ? 0 : 0.5, duration: 0.6 } }}
+        transition={{ duration: reducedMotion ? 0 : state.phase === 'battle-approach' ? 1.25 : 0.8, opacity: { delay: reducedMotion ? 0 : 0.5, duration: 0.6 } }}
         style={{ pointerEvents: 'none' }}
       >
         <ellipse cy="24" rx="12" ry="4" fill="#302619" opacity=".25" />

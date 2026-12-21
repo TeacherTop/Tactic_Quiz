@@ -1,3 +1,4 @@
+import { PACING } from '../shared/pacing'
 import 'dotenv/config'
 import http from 'node:http'
 import cors from 'cors'
@@ -158,7 +159,7 @@ function scheduleBotTurn(state: MultiplayerGameState): void {
       : store.selectHex(current.roomId, activePlayerId, row, col)
     log(next.roomId, `Бот ${active.name} сделал ход ${row}:${col}`)
     emitState(next)
-  }, 700)
+  }, phase === 'battle-select' ? PACING.botAttack : 1500)
 }
 
 function rateLimit(socketId: string): void {

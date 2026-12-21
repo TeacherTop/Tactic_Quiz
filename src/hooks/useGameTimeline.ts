@@ -2,23 +2,23 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { PlayerId } from '../game/types'
 
 export const ANIMATION_TIMINGS = {
-  minTransition: 300,
+  minTransition: 480,
   minPhasePause: 500,
   roundAnnouncement: 2000,
   announcementScale: 400,
   preTimerPause: 600,
-  questionEnter: 300,
+  questionEnter: 550,
   answerPress: 150,
-  inputExit: 500,
+  inputExit: 650,
   inputExitPause: 300,
-  resultReveal: 600,
-  resultHold: 2200,
-  mapReturn: 800,
-  botCaptureMin: 600,
-  botCaptureMax: 800,
-  territoryCapture: 800,
+  resultReveal: 700,
+  resultHold: 2800,
+  mapReturn: 1000,
+  botCaptureMin: 1400,
+  botCaptureMax: 1800,
+  territoryCapture: 1350,
   spreadPulse: 200,
-  betweenRounds: 1000,
+  betweenRounds: 1450,
 } as const
 
 export type ExpansionTimelineStep =
