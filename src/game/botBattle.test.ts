@@ -72,3 +72,14 @@ it.each([[1,7],[2,7],[1,19],[2,19],[1,37],[2,37]] as const)('finishes the bot ma
  expect(state.match?.arena.every(cell=>cell.owner)).toBe(true)
 })
 import * as arenaHelpers from './arena'
+
+it('ignores spectator submissions during both stages of a bot duel', () => {
+ const state = reducer({phase:'home',match:null,completedRoundResult:null},{type:'start',settings:defaultBotSettings([]),questions:[{id:'test',prompt:'Test',options:['a','b','c','d'],correctIndex:0}]})
+ const match = state.match!
+ match.attacker = 'alex'
+ match.defender = 'marina'
+ state.phase = 'battle-warmup'
+ expect(reducer(state,{type:'answer-warmup',id:'you',pick:0})).toBe(state)
+ state.phase = 'battle-number'
+ expect(reducer(state,{type:'answer-number',id:'you',value:42})).toBe(state)
+})

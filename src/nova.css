@@ -671,3 +671,5 @@
   24%,78% { opacity:1; transform:translateY(0); }
   to { opacity:0; transform:translateY(-13px); }
 }
+
+#root .option.spectator-option { pointer-events:none; cursor:default; }

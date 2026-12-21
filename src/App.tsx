@@ -637,7 +637,7 @@ function advanceMatch(state: State, action: Action): State {
     case 'finish-battle-approach': return match && state.phase === 'battle-approach' ? { ...state, phase: 'battle-warmup' } : state
     case 'finish-battle-result': return match && state.phase === 'battle-result' ? finishBattleResult(match) : state
     case 'answer-warmup': {
-      if (!match || state.phase !== 'battle-warmup' || match.warmupAnswers[action.id] !== null) return state
+      if (!match || state.phase !== 'battle-warmup' || ![match.attacker, match.defender].includes(action.id) || match.warmupAnswers[action.id] !== null) return state
       const isCorrect = action.pick === match.warmupQuestion.correctIndex
       const next = {
         ...match,
@@ -653,7 +653,7 @@ function advanceMatch(state: State, action: Action): State {
     }
     case 'finish-warmup': return match && state.phase === 'battle-warmup' ? resolveWarmup(match) : state
     case 'answer-number': {
-      if (!match || state.phase !== 'battle-number' || match.numericAnswers[action.id] !== null) return state
+      if (!match || state.phase !== 'battle-number' || ![match.attacker, match.defender].includes(action.id) || match.numericAnswers[action.id] !== null) return state
       const next = {
         ...match,
         numericAnswers: { ...match.numericAnswers, [action.id]: action.value },
@@ -826,10 +826,12 @@ export default function App() {
     setPaused((value) => !value)
   }
 
+  const watchingDuel = Boolean(match && match.attacker !== 'you' && match.defender !== 'you')
   const humanQuestion = (question: QuizQuestion, answers: Answers, type: 'expansion' | 'warmup') => (
     <QuestionPanel
       question={question}
       remainingMs={remainingMs}
+      watching={type === 'warmup' && watchingDuel}
       locked={answers.you !== null || paused || (type === 'expansion' && timeline.inputExiting)}
       selected={answers.you}
       result={type === 'expansion' && timeline.resultVisible ? answers.you === question.correctIndex : null}
@@ -888,8 +890,9 @@ export default function App() {
         {((phase === 'expansion' && timeline.questionVisible) || (questionPhase && phase !== 'expansion' && !announcement && !roundResult)) ? <motion.div key="question" className={`question-stage ${timeline.inputExiting ? 'is-exiting' : ''}`} initial={{ opacity: 0, y: 50 }} animate={{ opacity: timeline.inputExiting ? 0 : 1, y: timeline.inputExiting ? -12 : 0 }} exit={{ opacity: 0, y: -18 }} transition={{ duration: (timeline.inputExiting ? ANIMATION_TIMINGS.inputExit : ANIMATION_TIMINGS.questionEnter) / 1000 }}>
           {phase === 'expansion' && match ? <>{expansionQueuePosition >= 0 ? <p className="queue-status">Ты в очереди захвата: {expansionQueuePosition + 1}-й</p> : null}{humanQuestion(match.expansionQuestion, match.expansionAnswers, 'expansion')}{match.expansionAnswers.you !== null && !expansionAllAnswered ? <p className="timeline-status">Ожидание соперников...</p> : null}</> : null}
           {phase === 'expansion-final' && match ? <NumberPanel lastCell question={match.finalQuestion} remainingMs={remainingMs} disabled={finalHumanLocked || paused} answered={finalHumanLocked} onAnswer={(value) => dispatch({ type: 'answer-final', id: 'you', value, answeredAt: performance.now() })} /> : null}
-          {phase === 'battle-warmup' && match && match.defender ? <><DuelLine attacker={match.attacker} defender={match.defender} />{match.attacker === 'you' || match.defender === 'you' ? humanQuestion(match.warmupQuestion, match.warmupAnswers, 'warmup') : <BotWaiting remainingMs={remainingMs} />}</> : null}
-          {phase === 'battle-number' && match && match.defender ? <><DuelLine attacker={match.attacker} defender={match.defender} />{match.attacker === 'you' || match.defender === 'you' ? <NumberDuel key={match.usedNumericQuestionIds.length} match={match} remainingMs={remainingMs} paused={paused} onAnswer={(value) => dispatch({ type: 'answer-number', id: 'you', value })} /> : <BotWaiting remainingMs={remainingMs} />}</> : null}
+          {phase === 'battle-warmup' && match && match.defender ? <><DuelLine attacker={match.attacker} defender={match.defender} />{humanQuestion(match.warmupQuestion, match.warmupAnswers, 'warmup')}</> : null}
+          {phase === 'battle-number' && match && match.defender ? <><DuelLine attacker={match.attacker} defender={match.defender} />{<NumberPanel key={match.usedNumericQuestionIds.length} question={match.numericQuestion} remainingMs={remainingMs}
+            watching={watchingDuel} disabled={paused || match.numericAnswers.you !== null} answered={match.numericAnswers.you !== null} onAnswer={(value) => dispatch({ type: 'answer-number', id: 'you', value })} />}</> : null}
         </motion.div> : null}
       </AnimatePresence>
       {phase === 'expansion' && (timeline.step === 'announcing' || timeline.step === 'pre-timer') ? <TimelineOverlay><RoundAnnouncement phase={phase} match={match} /></TimelineOverlay> : null}
@@ -1071,14 +1074,35 @@ function DuelPair({ from, to }: { from: DuelPlayer; to: DuelPlayer }) {
   </div>
 }
 
-function QuestionPanel({ question, remainingMs, locked, selected, result, onChoose, hint }: { hint?: string; question: Pick<QuizQuestion, 'category' | 'prompt'> & { options: string[] }; remainingMs: number; locked: boolean; selected: number | null; result: boolean | null; onChoose: (pick: number) => void }) {
-  return <section className="panel question-card"><p className="kicker">Общий вопрос · {question.category ?? 'Общие знания'}</p><h2 className="question-text">{question.prompt}</h2><TimerRing remainingMs={remainingMs} totalMs={QUIZ_TIME_MS} /><div className="options">{question.options.map((option, index) => <motion.button key={option} type="button" className={`option ${selected === index ? 'is-selected' : ''}`} style={{ ['--answer-color' as string]: PLAYER_BY_ID.you.accent }} disabled={locked} whileTap={{ scale: 0.95 }} transition={{ duration: ANIMATION_TIMINGS.answerPress / 1000 }} onClick={() => onChoose(index)}><span className="opt-key">{['А', 'Б', 'В', 'Г'][index]}</span>{option}</motion.button>)}</div>{result !== null ? <p className={`answer-verdict ${result ? 'is-correct' : 'is-wrong'}`}>{result ? 'Правильно!' : 'Неправильно'}</p> : null}<p className="hint">{hint ?? (locked ? 'Ответ принят. Ждём остальных игроков.' : `На ответ есть ${Math.round(QUIZ_TIME_MS / 1000)} секунд.`)}</p></section>
-}
+const spectatorHint = 'Ты наблюдаешь за дуэлью.'
 
-function NumberDuel({ match, remainingMs, paused, onAnswer }: { match: Match; remainingMs: number; paused: boolean; onAnswer: (value: number | null) => void }) {
-  const [locked, setLocked] = useState(false)
-  return <NumberPanel question={match.numericQuestion} remainingMs={remainingMs} disabled={paused || locked} answered={locked}
-    onAnswer={value => { setLocked(true); onAnswer(value) }} />
+function QuestionPanel({ question, remainingMs, locked, selected, result, onChoose, hint, watching = false }: {
+  question: Pick<QuizQuestion, 'category' | 'prompt'> & { options: string[] }
+  remainingMs: number
+  locked: boolean
+  selected: number | null
+  result: boolean | null
+  onChoose: (pick: number) => void
+  hint?: string
+  watching?: boolean
+}) {
+  return <section className="panel question-card">
+    <p className="kicker">{watching ? 'Дуэль' : 'Общий вопрос'} · {question.category ?? 'Общие знания'}</p>
+    <h2 className="question-text">{question.prompt}</h2>
+    <TimerRing remainingMs={remainingMs} totalMs={QUIZ_TIME_MS} />
+    <div className="options">
+      {question.options.map((option, index) => {
+        const label = <><span className="opt-key">{['А', 'Б', 'В', 'Г'][index]}</span>{option}</>
+        if (watching) return <div key={index} className="option spectator-option">{label}</div>
+        return <motion.button key={index} type="button" className={`option ${selected === index ? 'is-selected' : ''}`}
+          style={{ ['--answer-color' as string]: PLAYER_BY_ID.you.accent }} disabled={locked}
+          whileTap={{ scale: 0.95 }} transition={{ duration: ANIMATION_TIMINGS.answerPress / 1000 }}
+          onClick={() => onChoose(index)}>{label}</motion.button>
+      })}
+    </div>
+    {result !== null && <p className={`answer-verdict ${result ? 'is-correct' : 'is-wrong'}`}>{result ? 'Правильно!' : 'Неправильно'}</p>}
+    <p className="hint">{watching ? spectatorHint : hint ?? (locked ? 'Ответ принят. Ждём остальных игроков.' : `На ответ есть ${Math.round(QUIZ_TIME_MS / 1000)} секунд.`)}</p>
+  </section>
 }
 
 function NumberPanel({ question, remainingMs, disabled, answered, onAnswer, watching, lastCell }: {
@@ -1090,19 +1114,17 @@ function NumberPanel({ question, remainingMs, disabled, answered, onAnswer, watc
     <p className="kicker">{lastCell ? 'Последняя сота' : question.category === 'Числовая дуэль' ? question.category : `Числовая дуэль · ${question.category ?? 'Общие знания'}`}</p>
     <h2 className="question-text">{question.prompt}</h2>
     <TimerRing remainingMs={remainingMs} totalMs={QUIZ_TIME_MS} />
-    <form className="guess-form" onSubmit={event => {
+    {!watching && <form className="guess-form" onSubmit={event => {
       event.preventDefault()
       const parsed = Number(value.replace(',', '.'))
       if (!disabled && remainingMs > 0 && value.trim() && Number.isFinite(parsed)) onAnswer(parsed)
     }}>
       <input value={value} onChange={event => setValue(event.target.value)} disabled={disabled} inputMode="decimal" placeholder="Твоё число" aria-label="Числовой ответ" />
       <button type="submit" disabled={disabled || !value.trim() || remainingMs <= 0}>{answered ? 'Принято' : 'Ответить'}</button>
-    </form>
-    <p className="hint">{watching ? 'Ты наблюдаешь за дуэлью.' : lastCell ? 'Соту получает ближайший ответ. При равной точности побеждает тот, кто ответил раньше.' : 'Побеждает ближайший ответ. Скорость не учитывается.'}</p>
+    </form>}
+    <p className="hint">{watching ? spectatorHint : lastCell ? 'Соту получает ближайший ответ. При равной точности побеждает тот, кто ответил раньше.' : 'Побеждает ближайший ответ. Скорость не учитывается.'}</p>
   </section>
 }
-
-function BotWaiting({ remainingMs }: { remainingMs: number }) { return <section className="panel"><p className="kicker">Одновременный ответ</p><TimerRing remainingMs={remainingMs} totalMs={QUIZ_TIME_MS} /><p className="hint">Боты отвечают…</p></section> }
 
 type FinalResultPlayer = {
   playerId: string
@@ -1470,7 +1492,7 @@ function OnlineGameView({ state, socket, viewerPlayerId, onBack }: { onBack: () 
         ? <NumberPanel lastCell={!battle} question={question} disabled={!canAnswer} answered={answered} watching={!isParticipant} remainingMs={remainingMs} onAnswer={sendAnswer} />
         : <QuestionPanel question={question} remainingMs={remainingMs} locked={!canAnswer} result={null}
             selected={submitted?.key === questionKey ? submitted.value : null} onChoose={sendAnswer}
-            hint={!isParticipant ? 'Ты наблюдаешь за дуэлью.' : !answered && !remainingMs ? 'Время вышло' : undefined} />}
+            watching={!isParticipant} hint={!answered && !remainingMs ? 'Время вышло' : undefined} />}
     </motion.div> : <motion.div className="map-stage" key="map"
       initial={{ opacity: 0.5, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: ANIMATION_TIMINGS.minTransition / 1000 }}>
       <div className="map-action-banner" style={{ ['--accent' as string]: active?.color }}>
