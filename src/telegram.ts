@@ -1,3 +1,4 @@
+import { readProfile } from './game/profile'
 import WebApp from '@twa-dev/sdk'
 
 type TelegramWindow = Window & {
@@ -84,7 +85,8 @@ export function getBrowserGuestIdentity(): BrowserGuestIdentity {
 
 export function getMultiplayerAuthPayload() {
   const initData = getTelegramInitData()
-  return initData ? { initData } : { initData: '', browserGuest: getBrowserGuestIdentity() }
+  const nickname = readProfile().nickname || undefined
+  return initData ? { initData, nickname } : { initData: '', nickname, browserGuest: getBrowserGuestIdentity() }
 }
 
 export function getTelegramStartParam(): string {

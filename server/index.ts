@@ -1,3 +1,4 @@
+import { normalizeNickname, validNickname } from '../shared/profile'
 import { PACING } from '../shared/pacing'
 import 'dotenv/config'
 import http from 'node:http'
@@ -18,7 +19,7 @@ const DEV_AUTH = process.env.NODE_ENV === 'test' || process.env.ALLOW_DEV_AUTH =
 const RATE_LIMIT_PER_SECOND = 10
 
 const browserGuestSchema = z.object({ id: z.string().min(8).max(80), name: z.string().min(1).max(32) }).optional()
-const initDataSchema = z.object({ initData: z.string().default(''), browserGuest: browserGuestSchema })
+const initDataSchema = z.object({ initData: z.string().default(''), browserGuest: browserGuestSchema, nickname: z.string().transform(normalizeNickname).refine(validNickname).optional() })
 const joinRoomSchema = initDataSchema.extend({ roomCode: z.string().regex(/^\d{6}$/) })
 type SocketData = {
   roomId?: string
@@ -189,8 +190,8 @@ app.get('/health', (_req, res) => {
 app.post('/api/create-room', (req, res) => {
   try {
     if (!store.hasQuestions()) throw new Error('Банк вопросов для игры с друзьями ещё не подключён.')
-    const { initData, browserGuest } = initDataSchema.parse(req.body)
-    const created = store.createRoom(authenticate(initData, req.query.devUser, browserGuest))
+    const { initData, browserGuest, nickname } = initDataSchema.parse(req.body)
+    const created = store.createRoom(authenticate(initData, req.query.devUser, browserGuest), nickname)
     log(created.state.roomId, `Создана комната ${created.state.roomCode}`)
     res.json({ roomCode: created.state.roomCode, playerId: created.playerId, state: publicState(created.state) })
   } catch (error) {
@@ -200,8 +201,8 @@ app.post('/api/create-room', (req, res) => {
 
 app.post('/api/join-room', (req, res) => {
   try {
-    const { roomCode, initData, browserGuest } = joinRoomSchema.parse(req.body)
-    const joined = store.joinRoom(roomCode, authenticate(initData, req.query.devUser, browserGuest), null)
+    const { roomCode, initData, browserGuest, nickname } = joinRoomSchema.parse(req.body)
+    const joined = store.joinRoom(roomCode, authenticate(initData, req.query.devUser, browserGuest), null, nickname)
     log(joined.state.roomId, `Игрок вошел по коду ${roomCode}`)
     res.json({ playerId: joined.playerId, state: publicState(joined.state) })
   } catch (error) {
@@ -215,9 +216,9 @@ io.on('connection', (socket) => {
   socket.on('join_room', (payload, ack) => {
     acknowledge(ack, () => {
       rateLimit(socket.id)
-      const { roomCode, initData, browserGuest } = joinRoomSchema.parse(payload)
+      const { roomCode, initData, browserGuest, nickname } = joinRoomSchema.parse(payload)
       const user = authenticate(initData, socket.handshake.query.devUser, browserGuest)
-      const joined = store.joinRoom(roomCode, user, socket.id)
+      const joined = store.joinRoom(roomCode, user, socket.id, nickname)
       socket.data.roomId = joined.state.roomId
       socket.data.playerId = joined.playerId
       socket.join(joined.state.roomId)

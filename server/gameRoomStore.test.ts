@@ -388,3 +388,14 @@ it.each([2, 3])('interrupts the queue for the last cell and awards the first exa
   store.beginCapture(room.roomId)
   expect(room.phase).toBe('battle-select')
 })
+
+it('uses profile nicknames without changing identity when rejoining a room', () => {
+  const store = new GameRoomStore()
+  const { state:room, playerId } = store.createRoom(user(120), 'Михаил')
+  const guest = store.joinRoom(room.roomCode, user(121), 'socket-1', 'Аня')
+  expect(room.players.map(p => p.name)).toEqual(['Михаил', 'Аня'])
+  expect(store.joinRoom(room.roomCode, user(120), 'socket-2', 'Лис').playerId).toBe(playerId)
+  expect(room.players[0].name).toBe('Лис')
+  expect(room.players[1].id).toBe(guest.playerId)
+  expect(room.players).toHaveLength(2)
+})

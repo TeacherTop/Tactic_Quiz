@@ -1,3 +1,5 @@
+import { ProfileScreen } from './components/ProfileScreen'
+import { readProfile } from './game/profile'
 import { compareFinish, leaders, qualifiers, type Tiebreak } from '../shared/tiebreak'
 import { CELL_POINTS, lastCellWinner, territoryScores } from '../shared/territories'
 import { AttackDial } from './components/AttackDial'
@@ -37,6 +39,7 @@ import './styles.css'
 import './parchment.css'
 import './records.css'
 import './nova.css'
+import './profile.css'
 
 type Phase = 'home' | 'expansion' | 'expansion-review' | 'expansion-capture' | 'expansion-between' | 'expansion-final' | 'battle-select' | 'battle-approach' | 'battle-result' | 'battle-warmup' | 'battle-number' | 'tiebreak' | 'tiebreak-review' | 'results'
 const MAX_BATTLE_ROUNDS = 9
@@ -277,10 +280,10 @@ function arenaSizeLabel(size: BotSettings['arenaSize']): string {
   return `${size} сот`
 }
 
-function historyEntryFromMatch(match: Match): PveHistoryEntry {
+function historyEntryFromMatch(match: Match, nickname: string): PveHistoryEntry {
   const players = match.playerIds.map((id) => ({
     id,
-    name: PLAYER_BY_ID[id].name,
+    name: id === 'you' && nickname ? nickname : PLAYER_BY_ID[id].name,
     score: match.scores[id],
     territories: match.arena.filter((cell) => cell.owner === id).length,
     mcCorrect: match.mcStats[id].correct,
@@ -721,7 +724,8 @@ export default function App() {
   const [paused, setPaused] = useState(false)
   const [announcedKey, setAnnouncedKey] = useState('')
   const [reviewedResult, setReviewedResult] = useState<RoundResult | null>(null)
-  const [homeScreen, setHomeScreen] = useState<'menu' | 'stats' | 'ranked' | 'friends' | 'history' | 'bot-settings'>(() => getInviteRoomCode() ? 'friends' : 'menu')
+  const [profile, setProfile] = useState(readProfile)
+  const [homeScreen, setHomeScreen] = useState<'menu' | 'profile' | 'ranked' | 'friends' | 'history' | 'bot-settings'>(() => getInviteRoomCode() ? 'friends' : 'menu')
   const recordedMatch = useRef(false)
   const { phase, match, completedRoundResult } = state
   const [botSettings, setBotSettings] = useState(readBotSettings)
@@ -915,7 +919,7 @@ export default function App() {
 
   useEffect(() => {
     if (phase !== 'results' || !match || recordedMatch.current) return
-    const entry = historyEntryFromMatch(match)
+    const entry = historyEntryFromMatch(match, profile.nickname)
     const previous = readPveStats()
     savePveStats({
       games: previous.games + 1,
@@ -927,20 +931,20 @@ export default function App() {
     })
     savePveHistory([entry, ...readPveHistory()])
     recordedMatch.current = true
-  }, [phase, match])
+  }, [phase, match, profile.nickname])
 
   return <div className={`arena ${phase === 'home' ? '' : `game-shell game-phase-${phase}`}`}>
     {phase !== 'home' ? <header className="topbar">
       <div><p className="kicker">Арена</p><h1>Ближе всех</h1></div>
-      {match ? <div className="topbar-tools"><PhaseBadge phase={phase} match={match} /><PlayerDock playerIds={match.playerIds} scores={match.scores} highlight={activeTurn} badges={{ [match.attacker]: phase.startsWith('battle') ? 'атакует' : undefined }} /><div className={`settings-menu${settingsOpen ? ' is-open' : ''}`}><button type="button" className="settings-button" aria-label="Настройки" aria-expanded={settingsOpen} onClick={() => setSettingsOpen((open) => !open)}><span aria-hidden="true">⚙</span></button>{settingsOpen ? <div className="settings-popover"><button type="button" className="pause-button" onClick={togglePause}>{paused ? 'Продолжить' : 'Приостановить игру'}</button><button type="button" className="exit-button" onClick={exitGame}>Выйти из игры</button></div> : null}</div></div> : null}
+      {match ? <div className="topbar-tools"><PhaseBadge phase={phase} match={match} /><PlayerDock players={match.playerIds.map(id => id === 'you' && profile.nickname ? { ...PLAYER_BY_ID[id], name:profile.nickname } : PLAYER_BY_ID[id])} scores={match.scores} highlight={activeTurn} badges={{ [match.attacker]: phase.startsWith('battle') ? 'атакует' : undefined }} /><div className={`settings-menu${settingsOpen ? ' is-open' : ''}`}><button type="button" className="settings-button" aria-label="Настройки" aria-expanded={settingsOpen} onClick={() => setSettingsOpen((open) => !open)}><span aria-hidden="true">⚙</span></button>{settingsOpen ? <div className="settings-popover"><button type="button" className="pause-button" onClick={togglePause}>{paused ? 'Продолжить' : 'Приостановить игру'}</button><button type="button" className="exit-button" onClick={exitGame}>Выйти из игры</button></div> : null}</div></div> : null}
     </header> : null}
     <main className="stage">
-      {phase === 'home' && homeScreen === 'stats' ? <StatsScreen stats={readPveStats()} onBack={() => setHomeScreen('menu')} onHistory={() => setHomeScreen('history')} /> : null}
+      {phase === 'home' && homeScreen === 'profile' ? <ProfileScreen profile={profile} onSave={setProfile} history={readPveHistory()} stats={readPveStats()} onBack={() => setHomeScreen('menu')} onHistory={() => setHomeScreen('history')} /> : null}
       {phase === 'home' && homeScreen === 'ranked' ? <RankedScreen onBack={() => setHomeScreen('menu')} /> : null}
       {phase === 'home' && homeScreen === 'friends' ? <FriendsScreen onBack={() => setHomeScreen('menu')} /> : null}
-      {phase === 'home' && homeScreen === 'history' ? <HistoryScreen entries={readPveHistory()} onBack={() => setHomeScreen('stats')} /> : null}
+      {phase === 'home' && homeScreen === 'history' ? <HistoryScreen entries={readPveHistory()} onBack={() => setHomeScreen('profile')} /> : null}
       {phase === 'home' && homeScreen === 'bot-settings' ? <BotGameSettings settings={botSettings} topics={BOT_TOPICS.map(name => ({ name, count: [...LOCALIZED_QUIZ_QUESTIONS, ...LOCALIZED_NUMERIC_QUESTIONS].filter(q => (q.category ?? 'Общие знания') === name).length }))} onChange={updateBotSettings} onStart={startMatch} onBack={() => setHomeScreen('menu')} /> : null}
-      {phase === 'home' && homeScreen === 'menu' ? <MenuScreen notice={menuNotice} onStart={openBotSettings} onStats={() => setHomeScreen('stats')} onRanked={() => setHomeScreen('ranked')} onFriends={() => setHomeScreen('friends')} /> : null}
+      {phase === 'home' && homeScreen === 'menu' ? <MenuScreen avatar={profile.avatar} notice={menuNotice} onStart={openBotSettings} onProfile={() => setHomeScreen('profile')} onRanked={() => setHomeScreen('ranked')} onFriends={() => setHomeScreen('friends')} /> : null}
       <AnimatePresence mode="wait">
         {match && !roundResult && (timeline.mapVisible || (phase !== 'home' && phase !== 'results' && phase !== 'expansion' && !questionPhase)) ? <motion.div key="map" className={`map-stage ${timeline.mapReturning ? 'is-returning' : ''}`} initial={{ opacity: 0.5, y: 10, filter: 'blur(10px)' }} animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }} exit={{ opacity: 0, y: -10, filter: 'blur(10px)' }} transition={{ duration: Math.max(ANIMATION_TIMINGS.minTransition, timeline.mapReturning ? ANIMATION_TIMINGS.mapReturn : ANIMATION_TIMINGS.minTransition) / 1000 }}><MapActionBanner phase={phase} match={match} />{phase.startsWith('battle-') ? <BotBattleMap match={match} phase={phase} onChoose={(row, col) => dispatch({ type: 'select-attack', row, col })} /> : <ArenaGrid cells={match.arena} activePlayer={phase === 'expansion-capture' && match.pendingCapture === 'you' ? 'you' : null} selectableKeys={battleTargetKeys} lastCapturedKey={match.lastCapturedKey} onCapture={(row, col) => phase === 'battle-select' ? dispatch({ type: 'select-attack', row, col }) : dispatch({ type: 'capture-expansion', row, col })} />}</motion.div> : null}
         {((phase === 'expansion' && timeline.questionVisible) || (questionPhase && phase !== 'expansion' && !announcement && !roundResult)) ? <motion.div key="question" className={`question-stage ${timeline.inputExiting ? 'is-exiting' : ''}`} initial={{ opacity: 0, y: 50 }} animate={{ opacity: timeline.inputExiting ? 0 : 1, y: timeline.inputExiting ? -12 : 0 }} exit={{ opacity: 0, y: -18 }} transition={{ duration: (timeline.inputExiting ? ANIMATION_TIMINGS.inputExit : ANIMATION_TIMINGS.questionEnter) / 1000 }}>
@@ -965,7 +969,7 @@ export default function App() {
       {phase === 'battle-select' && match && match.attacker === 'you' ? <p className="map-instruction">Выбери подсвеченную вражескую соту на карте</p> : null}
       {phase === 'results' && match ? <FinalResultsScreen winnerId={match.winnerId} players={match.playerIds.map((playerId) => ({
         playerId,
-        name: PLAYER_BY_ID[playerId].name,
+        name: playerId === 'you' && profile.nickname ? profile.nickname : PLAYER_BY_ID[playerId].name,
         color: PLAYER_BY_ID[playerId].accent,
         totalScore: match.scores[playerId],
         mcCorrect: match.mcStats[playerId].correct,
@@ -1260,41 +1264,6 @@ function FinalResultsScreen({ players, onMenu, winnerId }: { players: FinalResul
   </motion.section>
 }
 
-function StatsScreen({ stats, onBack, onHistory }: { stats: PveStats; onBack: () => void; onHistory: () => void }) {
-  const accuracy = stats.mcAnswered ? Math.round(stats.mcCorrect / stats.mcAnswered * 100) : null
-  const winRate = stats.games ? Math.round(stats.wins / stats.games * 100) : null
-  const metrics = [
-    { icon: 'games', label: 'Матчи', value: stats.games },
-    { icon: 'wins', label: 'Победы', value: stats.wins },
-    { icon: 'rate', label: 'Доля побед', value: winRate === null ? '—' : `${winRate}%` },
-    { icon: 'accuracy', label: 'Точность', value: accuracy === null ? '—' : `${accuracy}%` },
-  ] as const
-  return <section className="stats-screen records-screen">
-    <GameHeading title="Моя статистика" onBack={onBack} />
-    <div className="record-metrics">
-      {metrics.map(({ icon, label, value }) => <div key={icon}>
-        <BadgeIcon kind={icon}/><span>{label}</span><strong>{value}</strong>
-      </div>)}
-    </div>
-    <div className="record-panels">
-      <section className="record-panel">
-        <h3>Вопросы с вариантами</h3>
-        <div className="accuracy-meter" role="img" aria-label={accuracy === null ? 'Пока нет ответов' : `Точность ${accuracy}%`}><i style={{ width: `${accuracy ?? 0}%` }} /></div>
-        <StatsColumn rows={[[ 'Правильных', String(stats.mcCorrect)], ['Всего ответов', String(stats.mcAnswered)]]} />
-      </section>
-      <section className="record-panel">
-        <h3>Числовые дуэли</h3>
-        <StatsColumn rows={[[ 'Всего ответов', String(stats.numericAnswered)], ['Среднее отклонение', stats.numericAnswered ? (stats.numericDeviationTotal / stats.numericAnswered).toFixed(1) : '—']]} />
-        <p className="records-note">Средняя разница с верным числом по модулю. Единицы измерения в вопросах могут отличаться.</p>
-      </section>
-    </div>
-    <button className="record-history-link" type="button" onClick={onHistory}>
-      <span><strong>История игр</strong><small>Счёт и соперники по матчам</small></span><span aria-hidden="true">→</span>
-    </button>
-    <p className="records-note">{!stats.games ? 'Заверши первую игру с ботами, чтобы увидеть результаты.' : 'Учтены только игры с ботами на этом устройстве.'}</p>
-  </section>
-}
-
 function PartyFaces({ count = 3 }: { count?: number }) {
   return <div className="party-faces" aria-hidden="true">
     {PLAYERS.slice(0, count).map(player => <Character key={player.id} color={player.accent} />)}
@@ -1527,7 +1496,7 @@ function OnlineGameView({ state, socket, viewerPlayerId, onBack }: { onBack: () 
   const { phase, currentQuestion: question, roundResult: result } = state
   const battle = phase.startsWith('battle-')
   const players = state.players.filter(p => !p.botReplacementFor).map(p => ({
-    id: p.id, name: p.id === viewerPlayerId ? 'Ты' : p.name, accent: p.color,
+    id: p.id, name: p.id === viewerPlayerId && !p.nickname ? 'Ты' : p.name, accent: p.color,
   }))
   const attacker = players.find(p => p.id === state.activePlayerId)
   const defender = players.find(p => p.id === state.selectedAttack?.ownerId)
@@ -1599,7 +1568,7 @@ function OnlineGameView({ state, socket, viewerPlayerId, onBack }: { onBack: () 
 function OnlineFinalResults({ state, viewerPlayerId, onMenu }: { onMenu: () => void; state: MultiplayerGameState; viewerPlayerId: string | null }) {
   return <FinalResultsScreen winnerId={state.winnerId} players={state.players.filter((player) => !player.botReplacementFor).map((player) => ({
     playerId: player.id,
-    name: player.id === viewerPlayerId ? 'Ты' : player.name,
+    name: player.id === viewerPlayerId && !player.nickname ? 'Ты' : player.name,
     color: player.color,
     totalScore: state.scores[player.id] ?? 0,
     mcCorrect: state.mcStats[player.id]?.correct ?? 0,
@@ -1612,7 +1581,7 @@ function HistoryScreen({ entries, onBack }: { entries: PveHistoryEntry[]; onBack
   const [filter, setFilter] = useState<'all' | 'duel' | 'trio'>('all')
   const visible = entries.filter(entry => filter === 'all' || entry.mode === filter)
   return <section className="history-screen records-screen">
-    <GameHeading title="История игр" backLabel="Моя статистика" onBack={onBack} />
+    <GameHeading title="История игр" backLabel="Мой профиль" onBack={onBack} />
     <p className="history-caption">Последние {HISTORY_LIMIT} матчей с ботами на этом устройстве</p>
     <div className="history-toolbar"><div className="record-filters" aria-label="Режим игры">{([['all', 'Все игры'], ['duel', 'Дуэль'], ['trio', 'Троица']] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</button>)}</div><span>{visible.length} {visible.length % 10 === 1 && visible.length % 100 !== 11 ? 'матч' : visible.length % 10 >= 2 && visible.length % 10 <= 4 && (visible.length % 100 < 12 || visible.length % 100 > 14) ? 'матча' : 'матчей'}</span></div>
     <div className="record-history-list">{visible.length ? visible.map(entry => <HistoryEntryCard key={entry.id} entry={entry} />) : <div className="record-empty"><h3>{entries.length ? 'Пока нет игр в этом режиме' : 'Пока нет матчей'}</h3><p>Заверши игру с ботами, чтобы увидеть счёт и результаты соперников.</p></div>}</div>
@@ -1629,20 +1598,18 @@ function HistoryEntryCard({ entry }: { entry: PveHistoryEntry }) {
   </article>
 }
 
-function StatsColumn({ rows }: { rows: string[][] }) {
-  return <div className="stats-column">{rows.map(([label, value]) => <div className="stats-row" key={label}><span>{label}</span><strong>{value}</strong></div>)}</div>
-}
-
 function MenuScreen({
+  avatar,
   notice,
   onStart,
-  onStats,
+  onProfile,
   onRanked,
   onFriends,
 }: {
+  avatar: number
   notice: string
   onStart: () => void
-  onStats: () => void
+  onProfile: () => void
   onRanked: () => void
   onFriends: () => void
 }) {
@@ -1667,7 +1634,7 @@ function MenuScreen({
       <button type="button" className="mode ranked" onClick={onRanked}><i className="mode-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 3h12v5a6 6 0 0 1-12 0ZM6 5H2q0 7 6 7m10-7h4q0 7-6 7m-4 2v6m-5 1h10"/></svg></i><span>Рейтинговая игра<small>Брось вызов лучшим</small></span><b aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></b></button>
       <button type="button" className="mode" onClick={onStart}><i className="mode-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 10a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3ZM12 7V3m-2 0h4m-6 9v3m8-3v3"/></svg></i><span>Битва умов<small>Захватывай территорию с ботами</small></span><b aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></b></button>
       <button type="button" className="mode" onClick={onFriends}><i className="mode-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M15 21v-2a6 5 0 0 0-13 0v2M12 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0Zm4-3a3.5 3.5 0 0 1 0 7m1 3q5 1 5 6"/></svg></i><span>С друзьями<small>Собери свою компанию</small></span><b aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></b></button>
-      <button type="button" className="mode" onClick={onStats}><i className="mode-icon" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M4 20V12h4v8m2 0V4h4v16m2 0V8h4v12M2 20h20" /></svg></i><span>Моя статистика<small>Прогресс и история матчей</small></span><b aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></b></button>
+      <button type="button" className="mode" onClick={onProfile}><i className="mode-icon" aria-hidden="true"><Character color={PLAYERS[avatar].accent}/></i><span>Мой профиль<small>Статистика и достижения</small></span><b aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></b></button>
     </div>
 
     {notice ? <p className="menu-notice">{notice}</p> : null}

@@ -195,7 +195,7 @@ export class GameRoomStore {
     this.supabase = url && key ? createClient(url, key) : null
   }
 
-  createRoom(host: TelegramUser): { state: MultiplayerGameState; playerId: MultiplayerPlayerId } {
+  createRoom(host: TelegramUser, nickname?: string): { state: MultiplayerGameState; playerId: MultiplayerPlayerId } {
     let code = roomCode()
     while (this.rooms.has(code)) code = roomCode()
     const state: MultiplayerGameState = {
@@ -223,18 +223,22 @@ export class GameRoomStore {
       timerEndsAt: null,
       updatedAt: Date.now(),
     }
-    this.rooms.set(code, this.addPlayer(state, host, null))
+    this.rooms.set(code, this.addPlayer(state, host, null, nickname))
     const room = this.rooms.get(code)!
     room.hostPlayerId = room.players[0].id
     void this.persist(room)
     return { state: room, playerId: room.hostPlayerId }
   }
 
-  joinRoom(code: string, user: TelegramUser, socketId: string | null): { state: MultiplayerGameState; playerId: MultiplayerPlayerId } {
+  joinRoom(code: string, user: TelegramUser, socketId: string | null, nickname?: string): { state: MultiplayerGameState; playerId: MultiplayerPlayerId } {
     const room = this.rooms.get(code)
     if (!room) throw new Error('Комната не найдена')
     const existing = room.players.find((player) => player.telegramId === user.id)
     if (existing) {
+      if (nickname && room.status === 'waiting') {
+        existing.name = nickname
+        existing.nickname = nickname
+      }
       existing.status = 'connected'
       existing.socketId = socketId
       existing.disconnectedAt = null
@@ -247,7 +251,7 @@ export class GameRoomStore {
     if (room.players.filter((player) => !player.botReplacementFor).length >= room.settings.maxPlayers) {
       throw new Error('В комнате уже максимум игроков')
     }
-    const next = this.addPlayer(room, user, socketId)
+    const next = this.addPlayer(room, user, socketId, nickname)
     next.updatedAt = Date.now()
     void this.persist(next)
     const player = next.players.find((candidate) => candidate.telegramId === user.id)
@@ -402,12 +406,13 @@ export class GameRoomStore {
     return room
   }
 
-  private addPlayer(room: MultiplayerGameState, user: TelegramUser, socketId: string | null): MultiplayerGameState {
+  private addPlayer(room: MultiplayerGameState, user: TelegramUser, socketId: string | null, nickname?: string): MultiplayerGameState {
     const index = room.players.filter((player) => !player.botReplacementFor).length
     room.players.push({
       id: crypto.randomUUID(),
       telegramId: user.id,
-      name: user.first_name,
+      name: nickname ?? user.first_name,
+      nickname,
       color: PLAYER_COLORS[index] ?? '#765f4e',
       status: 'connected',
       socketId,

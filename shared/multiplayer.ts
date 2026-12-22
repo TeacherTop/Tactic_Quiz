@@ -24,6 +24,7 @@ export type BrowserGuest = {
 }
 
 export type MultiplayerAuthPayload = {
+  nickname?: string
   initData: string
   browserGuest?: BrowserGuest
 }
@@ -38,6 +39,7 @@ export type PublicQuestion = {
 }
 
 export type MultiplayerPlayer = {
+  nickname?: string
   id: MultiplayerPlayerId
   telegramId: number | null
   name: string
