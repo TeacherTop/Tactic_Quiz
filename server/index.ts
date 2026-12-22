@@ -111,6 +111,10 @@ function schedulePhaseTimer(state: MultiplayerGameState): void {
   phaseTimers.set(state.roomId, setTimeout(() => {
     const current = store.getRoomById(state.roomId)
     if (!current || current.timerEndsAt !== timerEndsAt || current.phase !== phase || current.round !== round || current.battleRound !== battleRound) return
+    if (current.phase === 'intro') {
+      emitState(store.finishIntro(current.roomId))
+      return
+    }
     if (current.phase === 'battle-select' || current.phase === 'expansion-capture') {
       store.automaticMove(current)
       emitState(current)

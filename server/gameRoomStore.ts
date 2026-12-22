@@ -46,7 +46,7 @@ const numericBank = (BANK as unknown as {type:string; id:string; category:string
 const NUMERIC_QUESTIONS = numericBank.length ? numericBank : FALLBACK_NUMERIC_QUESTIONS
 const DIRECTIONS: [number, number][] = [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]]
 
-function createArena(radius: 1 | 2 | 3 = 2): MultiplayerHex[] {
+function createArena(radius: 1): MultiplayerHex[] {
   const cells: MultiplayerHex[] = []
   for (let row = -radius; row <= radius; row += 1) {
     for (let col = -radius; col <= radius; col += 1) {
@@ -205,9 +205,9 @@ export class GameRoomStore {
       status: 'waiting',
       phase: 'lobby',
       hostPlayerId: '',
-      settings: { maxPlayers: ROOM_SIZE, arenaRadius: 2, categories: [] },
+      settings: { maxPlayers: ROOM_SIZE, arenaRadius: 1, categories: [] },
       players: [],
-      arena: createArena(2),
+      arena: createArena(1),
       currentQuestion: null,
       usedQuestionIds: [],
       answers: {},
@@ -271,7 +271,7 @@ export class GameRoomStore {
     if (room.hostPlayerId !== playerId) throw new Error('Настройки может менять только создатель комнаты')
     if (room.status !== 'waiting') throw new Error('Настройки можно менять только до старта')
     const maxPlayers = settings.maxPlayers === 2 ? 2 : 3
-    const arenaRadius = settings.arenaRadius === 1 ? 1 : settings.arenaRadius === 3 ? 3 : 2
+    const arenaRadius = 1
     const categories = [...new Set(settings.categories.map((category) => category.trim()).filter(Boolean))]
     if (categories.length > 0 && !categories.some((category) => QUESTIONS.some((question) => question.category === category))) {
       throw new Error('В выбранных категориях нет вопросов')
@@ -284,14 +284,25 @@ export class GameRoomStore {
     return room
   }
 
-  startGame(roomId: string, playerId?: string): MultiplayerGameState {
+  startGame(roomId: string, playerId?: string, introMs: number = PACING.intro): MultiplayerGameState {
     if (!QUESTIONS.length) throw new Error('Банк вопросов для игры с друзьями ещё не подключён.')
     const room = this.requireRoom(roomId)
     if (playerId && room.hostPlayerId !== playerId) throw new Error('Запускать игру может только создатель комнаты')
     if (room.status !== 'waiting') throw new Error('Матч уже запущен')
     if (room.players.filter((player) => !player.botReplacementFor).length < 2) throw new Error('Нужно минимум два игрока')
-    room.arena = createArena(room.settings.arenaRadius)
+    room.arena = createArena(1)
     room.status = 'playing'
+    if (introMs <= 0) return this.startExpansionRound(room)
+    room.phase = 'intro'
+    room.updatedAt = Date.now()
+    room.timerEndsAt = room.updatedAt + introMs
+    void this.persist(room)
+    return room
+  }
+
+  finishIntro(roomId: string) {
+    const room = this.requireRoom(roomId)
+    if (room.phase !== 'intro' || !room.timerEndsAt || Date.now() < room.timerEndsAt) return room
     return this.startExpansionRound(room)
   }
 

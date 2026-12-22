@@ -6,7 +6,7 @@ it.each(['География','Наука','Спорт','Философия','Ц
  const {state:room}=store.createRoom({id:1,first_name:'Host'})
  store.joinRoom(room.roomCode,{id:2,first_name:'Guest'},'guest')
  store.updateSettings(room.roomId,room.hostPlayerId,{maxPlayers:2,arenaRadius:1,categories:[category]})
- store.startGame(room.roomId)
+ store.startGame(room.roomId, undefined, 0)
  expect(room.currentQuestion?.category).toBe(category)
 })
 it.each(['География','Наука','Спорт'])('uses numeric questions from the selected topic %s',category=>{
@@ -15,7 +15,7 @@ it.each(['География','Наука','Спорт'])('uses numeric question
  const {state:room}=store.createRoom({id:1,first_name:'Host'})
  const guest=store.joinRoom(room.roomCode,{id:2,first_name:'Guest'},'guest')
  store.updateSettings(room.roomId,room.hostPlayerId,{maxPlayers:2,arenaRadius:1,categories:[category]})
- store.startGame(room.roomId)
+ store.startGame(room.roomId, undefined, 0)
  room.arena=[{row:0,col:0,ownerId:room.hostPlayerId},{row:1,col:0,ownerId:guest.playerId}]
  room.phase='battle-select';room.activePlayerId=room.hostPlayerId
  store.chooseAttack(room.roomId,room.hostPlayerId,1,0)

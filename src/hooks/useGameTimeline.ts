@@ -1,3 +1,4 @@
+import { PACING } from '../../shared/pacing'
 import { useEffectEvent, useEffect, useMemo, useRef, useState } from 'react'
 import type { PlayerId } from '../game/types'
 
@@ -91,8 +92,9 @@ export function useGameTimeline({
     setStep('announcing')
     setProgress(0)
     queuedAnswer.current = null
+    if (round === 1) return runAfter(() => setStep('question-entering'), PACING.intro)
     return runAfter(() => setStep('pre-timer'), ANIMATION_TIMINGS.roundAnnouncement)
-  }, [phase, roundKey])
+  }, [phase, roundKey, round])
 
   useEffect(() => {
     if (paused || step !== 'pre-timer') return

@@ -4,19 +4,19 @@ import { createArena, getAvailableCells, captureCell, getAttackTargets } from '.
 import type { PlayerId, QuizQuestion } from './types'
 
 describe('Bot settings and arena rules', () => {
-  it('defaults to medium, two opponents, 19 cells and every topic', () => {
-    expect(parseBotSettings(null, ['История', 'Кино'])).toEqual({ difficulty: 'medium', opponents: 2, arenaSize: 19, categories: ['История', 'Кино'] })
+  it('defaults to medium, two opponents, 7 cells and every topic', () => {
+    expect(parseBotSettings(null, ['История', 'Кино'])).toEqual({ difficulty: 'medium', opponents: 2, arenaSize: 7, categories: ['История', 'Кино'] })
   })
-  it('restores valid choices while dropping removed categories', () => {
-    const settings = { difficulty: 'hard', opponents: 1, arenaSize: 37, categories: ['История', 'Удалённая'] }
-    expect(parseBotSettings(JSON.stringify(settings), ['История'])).toEqual({ ...settings, categories: ['История'] })
+  it.each([19,37])('migrates %i cells and preserves valid choices', arenaSize => {
+    const settings = { difficulty: 'hard', opponents: 1, arenaSize, categories: ['История', 'Удалённая'] }
+    expect(parseBotSettings(JSON.stringify(settings), ['История'])).toEqual({ ...settings, arenaSize: 7, categories: ['История'] })
   })
   it('preserves an explicit reset and handles corrupt stored data', () => {
     expect(parseBotSettings('{broken', ['История'])).toEqual(defaultBotSettings(['История']))
     expect(parseBotSettings('{"categories":[]}', ['История']).categories).toEqual([])
   })
   it('uses distinctly increasing skills', () => { expect(BOT_SKILL.easy).toBeLessThan(BOT_SKILL.medium); expect(BOT_SKILL.medium).toBeLessThan(BOT_SKILL.hard) })
-  for (const size of [7, 19, 37] as const) for (const opponents of [1, 2] as const) {
+  for (const size of [7] as const) for (const opponents of [1, 2] as const) {
     it(`creates ${size} empty cells with ${opponents} opponent(s), with no off-board moves`, () => {
       const settings = { ...defaultBotSettings([]), arenaSize: size, opponents }
       const players = botPlayerIds(settings)

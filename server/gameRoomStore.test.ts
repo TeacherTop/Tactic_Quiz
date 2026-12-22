@@ -66,8 +66,8 @@ describe('GameRoomStore', () => {
     const { state: room } = store.createRoom(user(1))
     const guest = store.joinRoom(room.roomCode, user(2), 's2')
     expect(room.status).toBe('waiting')
-    expect(() => store.startGame(room.roomId, guest.playerId)).toThrow('Запускать игру может только создатель комнаты')
-    const playing = store.startGame(room.roomId, room.hostPlayerId)
+    expect(() => store.startGame(room.roomId, guest.playerId, 0)).toThrow('Запускать игру может только создатель комнаты')
+    const playing = store.startGame(room.roomId, room.hostPlayerId, 0)
     expect(playing.status).toBe('playing')
     expect(playing.arena.every((cell) => cell.ownerId === null)).toBe(true)
   })
@@ -88,7 +88,7 @@ describe('GameRoomStore', () => {
     const { state: room } = store.createRoom(user(1))
     store.joinRoom(room.roomCode, user(2), 's2')
     store.joinRoom(room.roomCode, user(3), 's3')
-    const playing = store.startGame(room.roomId, room.hostPlayerId)
+    const playing = store.startGame(room.roomId, room.hostPlayerId, 0)
     vi.setSystemTime((playing.timerEndsAt ?? Date.now()) + 1)
     expect(() => store.submitAnswer(room.roomId, playing.players[0].id, 0)).toThrow('Время ответа истекло')
     vi.useRealTimers()
@@ -107,7 +107,7 @@ describe('GameRoomStore', () => {
     const store = new GameRoomStore()
     const { state: room } = store.createRoom(user(1))
     store.joinRoom(room.roomCode, user(2), 'socket-two')
-    store.startGame(room.roomId, room.hostPlayerId)
+    store.startGame(room.roomId, room.hostPlayerId, 0)
     const updated = store.markDisconnected('socket-two')
     expect(updated?.players.find((player) => player.socketId === null && player.telegramId === 2)?.status).toBe('disconnected')
     expect(updated?.players.some((player) => player.status === 'bot' && player.botReplacementFor)).toBe(true)
@@ -119,7 +119,7 @@ describe('GameRoomStore', () => {
     const { state: room } = store.createRoom(user(1))
     store.joinRoom(room.roomCode, user(2), 's2')
     store.joinRoom(room.roomCode, user(3), 's3')
-    const playing = store.startGame(room.roomId, room.hostPlayerId)
+    const playing = store.startGame(room.roomId, room.hostPlayerId, 0)
     const correct = (store as unknown as { questionAnswers: Map<string, number> }).questionAnswers.get(room.roomId) ?? 0
     vi.setSystemTime(100)
     store.submitAnswer(room.roomId, playing.players[1].id, correct)
@@ -142,7 +142,7 @@ describe('GameRoomStore', () => {
     const { state: room } = store.createRoom(user(1))
     store.joinRoom(room.roomCode, user(2), 's2')
     store.joinRoom(room.roomCode, user(3), 's3')
-    const state = store.startGame(room.roomId, room.hostPlayerId)
+    const state = store.startGame(room.roomId, room.hostPlayerId, 0)
     const attacker = state.players[0].id
     const defender = state.players[1].id
     state.phase = 'battle-select'
@@ -172,7 +172,7 @@ describe('GameRoomStore', () => {
     const store = new GameRoomStore()
     const { state: room } = store.createRoom(user(1))
     const guest = store.joinRoom(room.roomCode, user(2), 's2')
-    store.startGame(room.roomId)
+    store.startGame(room.roomId, undefined, 0)
     expect(() => store.submitAnswer(room.roomId, 'outsider', 0)).toThrow()
     for (const answer of [NaN, Infinity, -1, 99, 0.5]) {
       expect(() => store.submitAnswer(room.roomId, guest.playerId, answer)).toThrow()
@@ -187,7 +187,7 @@ describe('GameRoomStore', () => {
     const { state: room } = store.createRoom(user(1))
     store.joinRoom(room.roomCode, user(2), 's2')
     store.updateSettings(room.roomId, room.hostPlayerId, { maxPlayers: 2, arenaRadius: 1, categories: ['Тест'] })
-    store.startGame(room.roomId)
+    store.startGame(room.roomId, undefined, 0)
     store.finishAnswering(room.roomId)
     store.beginCapture(room.roomId)
     expect(room.round).toBe(2)
@@ -200,7 +200,7 @@ describe('GameRoomStore', () => {
     const { state: room } = store.createRoom(user(1))
     const guest = store.joinRoom(room.roomCode, user(2), 's2')
     const spectator = store.joinRoom(room.roomCode, user(3), 's3')
-    store.startGame(room.roomId)
+    store.startGame(room.roomId, undefined, 0)
     room.phase = 'battle-select'
     room.activePlayerId = room.hostPlayerId
     room.arena = [{ row: 0, col: 0, ownerId: room.hostPlayerId }, { row: 1, col: 0, ownerId: guest.playerId }]
@@ -222,7 +222,7 @@ it.each([2, 3] as const)('completes a full match with %i friends', count => {
   const { state: room } = store.createRoom(user(51))
   for (let i = 1; i < count; i++) store.joinRoom(room.roomCode, user(51 + i), `full-${i}`)
   store.updateSettings(room.roomId, room.hostPlayerId, {maxPlayers:count,arenaRadius:1,categories:['Тест']})
-  store.startGame(room.roomId)
+  store.startGame(room.roomId, undefined, 0)
   let steps = 0
   while (room.status !== 'finished' && steps++ < 150) {
     const correct = (store as unknown as { questionAnswers: Map<string, number> }).questionAnswers.get(room.roomId)!
@@ -264,7 +264,7 @@ it.each([
   const {state:room} = store.createRoom(user(71))
   const guest = store.joinRoom(room.roomCode,user(72),'battle-guest')
   const third = store.joinRoom(room.roomCode,user(73),'battle-spectator')
-  store.startGame(room.roomId)
+  store.startGame(room.roomId, undefined, 0)
   const attacker = room.hostPlayerId, defender = guest.playerId
   room.arena = [{row:0,col:0,ownerId:attacker},{row:1,col:0,ownerId:defender}]
   room.phase = 'battle-select'; room.activePlayerId = attacker
@@ -305,7 +305,7 @@ it('starts a fresh numeric question when both opponents are exact, regardless of
  const store = new GameRoomStore()
  const {state:room} = store.createRoom(user(81))
  const guest = store.joinRoom(room.roomCode,user(82),'exact-guest')
- store.startGame(room.roomId)
+ store.startGame(room.roomId, undefined, 0)
  const attacker = room.hostPlayerId
  room.arena = [{row:0,col:0,ownerId:attacker},{row:1,col:0,ownerId:guest.playerId}]
  room.phase = 'battle-select'; room.activePlayerId = attacker
@@ -338,7 +338,7 @@ it('starts battle immediately after the final expansion capture in a duel', () =
   const store = new GameRoomStore()
   const { state: room } = store.createRoom(user(91))
   const guest = store.joinRoom(room.roomCode, user(92), 'last-cell')
-  store.startGame(room.roomId)
+  store.startGame(room.roomId, undefined, 0)
   room.arena = room.arena.map((cell, index) => ({ ...cell, ownerId: index === 0 ? room.hostPlayerId : index === room.arena.length - 1 ? null : guest.playerId }))
   room.phase = 'expansion-capture'
   room.turnQueue = [room.hostPlayerId]
@@ -358,7 +358,7 @@ it.each([2, 3])('interrupts the queue for the last cell and awards the first exa
   const store = new GameRoomStore()
   const { state: room } = store.createRoom(user(101))
   for (let i = 1; i < count; i++) store.joinRoom(room.roomCode, user(101 + i), 'guest-' + i)
-  store.startGame(room.roomId)
+  store.startGame(room.roomId, undefined, 0)
   const ids = room.players.map(p => p.id)
   room.arena.forEach((cell, i) => { cell.ownerId = i < 2 ? null : ids[i % count] })
   room.phase = 'expansion-capture'

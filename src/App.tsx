@@ -40,6 +40,7 @@ import './parchment.css'
 import './records.css'
 import './nova.css'
 import './profile.css'
+import './setup.css'
 
 type Phase = 'home' | 'expansion' | 'expansion-review' | 'expansion-capture' | 'expansion-between' | 'expansion-final' | 'battle-select' | 'battle-approach' | 'battle-result' | 'battle-warmup' | 'battle-number' | 'tiebreak' | 'tiebreak-review' | 'results'
 const MAX_BATTLE_ROUNDS = 9
@@ -967,7 +968,9 @@ export default function App() {
             watching={watchingDuel} disabled={paused || match.numericAnswers.you !== null} answered={match.numericAnswers.you !== null} onAnswer={(value) => dispatch({ type: 'answer-number', id: 'you', value })} />}</> : null}
         </motion.div> : null}
       </AnimatePresence>
-      {phase === 'expansion' && (timeline.step === 'announcing' || timeline.step === 'pre-timer') ? <TimelineOverlay><RoundAnnouncement phase={phase} match={match} /></TimelineOverlay> : null}
+      {phase === 'expansion' && (timeline.step === 'announcing' || timeline.step === 'pre-timer') ? <TimelineOverlay>{match?.expansionRound === 1
+        ? <MatchIntro players={match.playerIds.map(id => ({...PLAYER_BY_ID[id], name: id === 'you' && profile.nickname ? profile.nickname : PLAYER_BY_ID[id].name}))} />
+        : <RoundAnnouncement phase={phase} match={match} />}</TimelineOverlay> : null}
       {announcement ? <RoundAnnouncement phase={phase} match={match} /> : null}
       {paused ? <PauseOverlay onResume={togglePause} /> : null}
       {timeline.resultVisible && completedRoundResult?.kind === 'quiz' ? <RoundResultOverlay result={completedRoundResult} humanCorrect={match?.expansionAnswers.you === completedRoundResult.question.correctIndex} /> : null}
@@ -1018,6 +1021,14 @@ function PhaseBadge({ phase, match }: { phase: Phase; match: Match }) {
   const battle = phase.startsWith('battle') || phase === 'results'
   const maxBattleRounds = maxBattleRoundsFor(match)
   return <div className="phase-badge"><strong>{battle ? 'Битва' : 'Завоевание'}</strong><small>{battle ? `Раунд ${Math.min(match.battleRound + 1, maxBattleRounds)} / ${maxBattleRounds}` : `Раунд ${match.expansionRound}`}</small></div>
+}
+
+function MatchIntro({players}: {players: {id:string; name:string; accent:string}[]}) {
+  return <section className="match-intro">
+    <strong>Битва за 7 сот</strong>
+    <div>{players.map(p => <div key={p.id}><Character color={p.accent}/><span>{p.name}</span></div>)}</div>
+    <p>Каждая твоя сота приносит 100 очков</p>
+  </section>
 }
 
 function RoundAnnouncement({ phase, match }: { phase: Phase; match: Match | null }) {
@@ -1434,7 +1445,7 @@ function FriendsScreen({ onBack }: { onBack: () => void }) {
         <h3>Настройки матча</h3>
         {!isHost && <div className="guest-settings">
           <span>{state.settings.maxPlayers === 2 ? 'Дуэль' : 'Трое игроков'}</span>
-          <span>{[0, 7, 19, 37][state.settings.arenaRadius]} сот</span>
+          <span>7 сот</span>
           <span>{state.settings.categories.length ? state.settings.categories.join(', ') : 'Все темы'}</span>
         </div>}
         {isHost ? <>
@@ -1442,12 +1453,6 @@ function FriendsScreen({ onBack }: { onBack: () => void }) {
             <p>Формат</p>
             <button type="button" aria-pressed={state.settings.maxPlayers === 2} className={state.settings.maxPlayers === 2 ? 'is-selected' : ''} onClick={() => patchSettings({ maxPlayers: 2 })}>1 на 1</button>
             <button type="button" aria-pressed={state.settings.maxPlayers === 3} className={state.settings.maxPlayers === 3 ? 'is-selected' : ''} onClick={() => patchSettings({ maxPlayers: 3 })}>Трое</button>
-          </div>
-          <div className="friends-setting-row">
-            <p>Карта</p>
-            <button type="button" aria-pressed={state.settings.arenaRadius === 1} className={state.settings.arenaRadius === 1 ? 'is-selected' : ''} onClick={() => patchSettings({ arenaRadius: 1 })}>7 сот</button>
-            <button type="button" aria-pressed={state.settings.arenaRadius === 2} className={state.settings.arenaRadius === 2 ? 'is-selected' : ''} onClick={() => patchSettings({ arenaRadius: 2 })}>19 сот</button>
-            <button type="button" aria-pressed={state.settings.arenaRadius === 3} className={state.settings.arenaRadius === 3 ? 'is-selected' : ''} onClick={() => patchSettings({ arenaRadius: 3 })}>37 сот</button>
           </div>
           <details className="friends-topics"><summary>Темы вопросов · {state.settings.categories.length || 'все'}</summary><div className="friends-category-grid" aria-label="Темы комнаты">
             {categoryOptions.map((category) => <button key={category} type="button" aria-pressed={state.settings.categories.includes(category)} className={state.settings.categories.includes(category) ? 'is-selected' : ''} onClick={() => toggleCategory(category)}>{category}</button>)}
@@ -1530,6 +1535,7 @@ function OnlineGameView({ state, socket, viewerPlayerId, onBack }: { onBack: () 
   const players = state.players.filter(p => !p.botReplacementFor).map(p => ({
     id: p.id, name: p.status === 'disconnected' ? '🤖 ' + p.name : p.id === viewerPlayerId && !p.nickname ? 'Ты' : p.name, accent: p.color,
   }))
+  if (phase === 'intro') return <TimelineOverlay><MatchIntro players={players} /></TimelineOverlay>
   const attacker = players.find(p => p.id === state.activePlayerId)
   const defender = players.find(p => p.id === state.selectedAttack?.ownerId)
   const asking = phase === 'tiebreak' || phase === 'expansion' || phase === 'battle-warmup' || phase === 'battle-number'

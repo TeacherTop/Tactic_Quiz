@@ -18,7 +18,7 @@ it.each([[42, 42], [41, 43]])('replays a tied numeric duel (%i, %i) in bot mode'
  expect(state.match?.scores).toEqual(match.scores)
 })
 
-it.each([[1,7],[2,7],[1,19],[2,19],[1,37],[2,37]] as const)('finishes the bot match with %i opponents on %i cells', (opponents, arenaSize) => {
+it.each([[1,7],[2,7],] as const)('finishes the bot match with %i opponents on %i cells', (opponents, arenaSize) => {
  let finalRounds = 0
  let state = reducer({phase:'home',match:null,completedRoundResult:null},{type:'start',settings:{...defaultBotSettings([]),opponents,arenaSize},questions:[{id:'test',prompt:'Test',options:['a','b','c','d'],correctIndex:0}]})
  for(let step=0;state.phase !== 'results' && step<200;step++) {
