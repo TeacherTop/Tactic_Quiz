@@ -78,3 +78,40 @@ it('keeps the numeric answer private until the duel ends', () => {
   expect(publicState(room).roundResult?.correctNumber).toBe(42)
   expect(publicState(room).answers).toEqual({ [room.hostPlayerId]: 41, [guest.playerId]: 60 })
 })
+
+it('runs the deciding quiz and numeric replays on server deadlines without leaking answers', () => {
+  vi.useFakeTimers()
+  const { state: room } = store.createRoom({ id: 9701, first_name: 'Host' })
+  const guest = store.joinRoom(room.roomCode, { id: 9702, first_name: 'Guest' }, 'tie-guest')
+  const observer = store.joinRoom(room.roomCode, { id: 9703, first_name: 'Observer' }, 'tie-observer')
+  store.startGame(room.roomId)
+  const a = room.hostPlayerId, b = guest.playerId
+  room.arena = [a,a,a,b,b,b,observer.playerId].map((ownerId,col) => ({ ownerId, row:0, col }))
+  room.phase = 'battle-result'
+  room.battleRound = 8
+  room.activePlayerId = a
+  room.timerEndsAt = Date.now() + 10
+  emitState(room)
+  vi.advanceTimersByTime(10)
+  expect(room.phase).toBe('tiebreak')
+  expect(room.tiebreak?.ids).toEqual([a,b])
+  expect(room.currentQuestion?.type).not.toBe('numeric')
+  expect(() => store.submitAnswer(room.roomId, observer.playerId, 0)).toThrow()
+  vi.advanceTimersByTime(20000)
+  expect(room.phase).toBe('tiebreak-review')
+  vi.advanceTimersByTime(3500)
+  expect(room.currentQuestion?.type).toBe('numeric')
+  store.submitAnswer(room.roomId, a, 17)
+  expect(publicState(room).answers).toEqual({})
+  store.submitAnswer(room.roomId, b, 17)
+  emitState(room)
+  expect(publicState(room).answers).toEqual({ [a]:17, [b]:17 })
+  vi.advanceTimersByTime(5200)
+  expect(room.tiebreak?.round).toBe(3)
+  expect(room.currentQuestion?.type).toBe('numeric')
+  store.submitAnswer(room.roomId, b, 9)
+  vi.advanceTimersByTime(20000 + 5200)
+  expect(room.phase).toBe('results')
+  expect(room.winnerId).toBe(b)
+  expect(room.scores).toEqual({ [a]:300, [b]:300, [observer.playerId]:100 })
+})

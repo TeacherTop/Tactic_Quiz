@@ -673,3 +673,8 @@
 }
 
 #root .option.spectator-option { pointer-events:none; cursor:default; }
+
+.decider-names {
+  text-align:center; font-weight:800; color:#632b17; overflow-wrap:anywhere;
+  padding:6px 12px; background:#fff1b7; border:2px solid #944021; border-radius:14px;
+}

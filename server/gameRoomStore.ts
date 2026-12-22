@@ -1,3 +1,4 @@
+import { leaders, qualifiers } from '../shared/tiebreak'
 import { lastCellWinner, territoryScores } from '../shared/territories'
 import { PACING } from '../shared/pacing'
 import { numericDuel } from '../shared/battleRules'
@@ -113,7 +114,11 @@ function firstAttacker(room: MultiplayerGameState): string | null {
   return playerIds(room).find((id) => attackTargets(room.arena, id).length > 0) ?? null
 }
 
-function finishRoom(room: MultiplayerGameState): void {
+function finishRoom(room: MultiplayerGameState, winner: string): void {
+  room.winnerId = winner
+  room.currentQuestion = null
+  room.roundResult = null
+  room.selectedAttack = null
   room.status = 'finished'
   room.phase = 'results'
   room.activePlayerId = null
@@ -122,6 +127,7 @@ function finishRoom(room: MultiplayerGameState): void {
 }
 
 function expectedAnswerers(room: MultiplayerGameState): string[] {
+  if (room.phase === 'tiebreak') return room.tiebreak!.ids
   if (!['battle-number', 'battle-warmup'].includes(room.phase)) return playerIds(room)
   return [room.activePlayerId, room.selectedAttack?.ownerId].filter((id): id is string => Boolean(id))
 }
@@ -287,7 +293,7 @@ export class GameRoomStore {
     if (room.status !== 'playing' || !room.timerEndsAt || Date.now() > room.timerEndsAt) {
       throw new Error('Время ответа истекло')
     }
-    if (!['expansion', 'battle-warmup', 'battle-number'].includes(room.phase) || !expectedAnswerers(room).includes(playerId)) throw new Error('Сейчас вы не можете отвечать')
+    if (!['expansion', 'battle-warmup', 'battle-number', 'tiebreak'].includes(room.phase) || !expectedAnswerers(room).includes(playerId)) throw new Error('Сейчас вы не можете отвечать')
     if (!Number.isFinite(answer) || (room.currentQuestion?.type !== 'numeric' && (!Number.isInteger(answer) || answer < 0 || answer >= (room.currentQuestion?.options.length ?? 0)))) throw new Error('Некорректный ответ')
     if (room.answers[playerId] !== undefined) return room
     room.answers[playerId] = answer
@@ -304,6 +310,20 @@ export class GameRoomStore {
 
   finishAnswering(roomId: string): MultiplayerGameState {
     const room = this.requireRoom(roomId)
+    if (room.phase === 'tiebreak') {
+      const correct = this.questionAnswers.get(roomId)!
+      const quiz = room.tiebreak!.round === 1
+      room.phase = 'tiebreak-review'
+      room.roundResult = {
+        ...(quiz ? { correctOption: correct } : { correctNumber: correct }),
+        correctPlayerIds: room.tiebreak!.ids.filter(id => room.answers[id] === correct),
+        exactBonusPlayerIds: [],
+      }
+      room.timerEndsAt = Date.now() + (quiz ? PACING.quizReview : PACING.numericReview)
+      room.updatedAt = Date.now()
+      void this.persist(room)
+      return room
+    }
     if (room.phase === 'expansion') return this.finishExpansionQuestion(room)
     if (room.phase === 'battle-warmup') return this.finishBattleWarmup(room)
     if (room.phase === 'battle-number') return this.finishBattleNumber(room)
@@ -484,7 +504,7 @@ export class GameRoomStore {
     if (room.arena.every((cell) => cell.ownerId)) {
       const attacker = firstAttacker(room)
       if (!attacker) {
-        finishRoom(room)
+        this.settleMatch(room)
         return
       }
       room.phase = 'battle-select'
@@ -573,7 +593,12 @@ export class GameRoomStore {
   advanceBattle(roomId: string): MultiplayerGameState {
     const room = this.requireRoom(roomId)
     if (!room.timerEndsAt || Date.now() < room.timerEndsAt) return room
-    if (room.phase === 'battle-approach') {
+    if (room.phase === 'tiebreak-review') {
+      const tie = room.tiebreak!
+      const ids = qualifiers(tie, room.answers, this.questionAnswers.get(roomId)!)
+      if (ids.length === 1) finishRoom(room, ids[0])
+      else this.startTiebreak(room, ids, tie.round + 1)
+    } else if (room.phase === 'battle-approach') {
       room.phase = 'battle-warmup'
       room.timerEndsAt = Date.now() + ANSWER_MS
     } else if (room.phase === 'battle-review') {
@@ -604,33 +629,55 @@ export class GameRoomStore {
     return room
   }
 
+  private settleMatch(room: MultiplayerGameState) {
+    room.scores = mapScores(room)
+    const ids = leaders(playerIds(room), room.scores)
+    if (ids.length === 1) finishRoom(room, ids[0])
+    else this.startTiebreak(room, ids, 1)
+  }
+
+  private startTiebreak(room: MultiplayerGameState, ids: string[], round: number) {
+    room.phase = 'tiebreak'
+    room.tiebreak = { ids, round }
+    room.activePlayerId = null
+    room.selectedAttack = null
+    room.availableHexes = []
+    room.answers = {}
+    room.answerTimes = {}
+    room.roundResult = null
+    if (round === 1) {
+      const i = pickQuestionIndex(room.usedQuestionIds, room.settings.categories)
+      const question = publicQuestion(QUESTIONS[i], i)
+      room.currentQuestion = question.publicQuestion
+      this.questionAnswers.set(room.roomId, question.correctOption)
+    } else {
+      const q = pickNumericQuestion(room.usedQuestionIds, room.settings.categories)
+      room.currentQuestion = { id: q.id, type: 'numeric', prompt: q.prompt, category: 'Решающий раунд', options: [], unit: q.unit }
+      this.questionAnswers.set(room.roomId, q.answer)
+    }
+    room.usedQuestionIds.push(room.currentQuestion.id)
+    room.timerEndsAt = Date.now() + ANSWER_MS
+  }
+
   private nextBattle(room: MultiplayerGameState): MultiplayerGameState {
     const attacker = room.activePlayerId!
     room.battleRound += 1
     const maxBattleRounds = playerIds(room).length === 2 ? 8 : MAX_BATTLE_ROUNDS
-    if (room.battleRound >= maxBattleRounds) {
-      finishRoom(room)
-    } else {
-      const ids = playerIds(room)
-      const offset = ids.indexOf(attacker) + 1
-      const attackerNext = [...ids.slice(offset), ...ids.slice(0, offset)].find(id => attackTargets(room.arena, id).length > 0)
-      if (!attackerNext) {
-        finishRoom(room)
-        room.selectedAttack = null
-        room.currentQuestion = null
-        room.updatedAt = Date.now()
-        void this.persist(room)
-        return room
-      }
+    const ids = playerIds(room)
+    const offset = ids.indexOf(attacker) + 1
+    const next = room.battleRound < maxBattleRounds
+      ? [...ids.slice(offset), ...ids.slice(0, offset)].find(id => attackTargets(room.arena, id).length > 0)
+      : undefined
+    if (!next) this.settleMatch(room)
+    else {
       room.phase = 'battle-select'
       room.timerEndsAt = null
       room.roundResult = null
-      room.activePlayerId = attackerNext
-      room.availableHexes = attackTargets(room.arena, attackerNext).map((cell) => cellKey(cell.row, cell.col))
+      room.activePlayerId = next
+      room.availableHexes = attackTargets(room.arena, next).map(cell => cellKey(cell.row, cell.col))
+      room.selectedAttack = null
+      room.currentQuestion = null
     }
-    room.selectedAttack = null
-    room.currentQuestion = null
-    room.timerEndsAt = null
     room.updatedAt = Date.now()
     void this.persist(room)
     return room

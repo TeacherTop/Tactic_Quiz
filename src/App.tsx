@@ -1,3 +1,4 @@
+import { compareFinish, leaders, qualifiers, type Tiebreak } from '../shared/tiebreak'
 import { CELL_POINTS, lastCellWinner, territoryScores } from '../shared/territories'
 import { AttackDial } from './components/AttackDial'
 import { PACING } from '../shared/pacing'
@@ -37,7 +38,7 @@ import './parchment.css'
 import './records.css'
 import './nova.css'
 
-type Phase = 'home' | 'expansion' | 'expansion-review' | 'expansion-capture' | 'expansion-between' | 'expansion-final' | 'battle-select' | 'battle-approach' | 'battle-result' | 'battle-warmup' | 'battle-number' | 'results'
+type Phase = 'home' | 'expansion' | 'expansion-review' | 'expansion-capture' | 'expansion-between' | 'expansion-final' | 'battle-select' | 'battle-approach' | 'battle-result' | 'battle-warmup' | 'battle-number' | 'tiebreak' | 'tiebreak-review' | 'results'
 const MAX_BATTLE_ROUNDS = 9
 const DUEL_BATTLE_ROUNDS = 8
 const ANNOUNCEMENT_MS = 4500
@@ -101,6 +102,8 @@ type PveHistoryEntry = {
 }
 
 type Match = {
+  tiebreak?: Tiebreak<PlayerId> & { answers: Answers }
+  winnerId?: PlayerId
   settings: BotSettings
   playerIds: PlayerId[]
   questions: QuizQuestion[]
@@ -135,6 +138,9 @@ type Match = {
 type State = { phase: Phase; match: Match | null; completedRoundResult: RoundResult | null }
 
 type Action =
+  | { type: 'answer-tie'; id: PlayerId; value: number }
+  | { type: 'finish-tie' }
+  | { type: 'advance-tie' }
   | { type: 'finish-battle-approach' }
   | { type: 'finish-battle-result' }
   | { type: 'start'; settings: BotSettings; questions: QuizQuestion[] }
@@ -279,10 +285,7 @@ function historyEntryFromMatch(match: Match): PveHistoryEntry {
     territories: match.arena.filter((cell) => cell.owner === id).length,
     mcCorrect: match.mcStats[id].correct,
     mcTotal: match.mcStats[id].total,
-  })).sort((left, right) => {
-    if (right.score !== left.score) return right.score - left.score
-    return (mcAccuracy(right) ?? -1) - (mcAccuracy(left) ?? -1)
-  })
+  })).sort((a, b) => compareFinish(a.id, b.id, a.score, b.score, match.winnerId))
   const winner = players[0] ?? {
     id: 'you' as PlayerId,
     name: PLAYER_BY_ID.you.name,
@@ -302,7 +305,7 @@ function historyEntryFromMatch(match: Match): PveHistoryEntry {
     categories: match.settings.categories.slice(0, 3),
     winnerId: winner.id,
     winnerName: winner.name,
-    playerPlace: players.findIndex((item) => item.id === 'you') + 1,
+    playerPlace: 1 + players.filter(p => p.score > player.score || (p.score === player.score && p.id === winner.id && p.id !== 'you')).length,
     rounds: {
       expansion: match.expansionRound,
       battle: match.battleRound,
@@ -395,7 +398,7 @@ function makeMatch(settings: BotSettings, questions: QuizQuestion[]): Match {
 
 function beginBattle(match: Match): State {
   const attacker = nextAttacker(match.arena, match.playerIds)
-  if (!attacker) return { phase: 'results', match, completedRoundResult: null }
+  if (!attacker) return settleMatch(match)
   return { phase: 'battle-select', match: { ...match, attacker, battleRound: 0 }, completedRoundResult: null }
 }
 
@@ -492,12 +495,38 @@ function startNextBattle(match: Match): State {
   return { phase: 'battle-result', match, completedRoundResult: null }
 }
 
+function settleMatch(match: Match): State {
+  const scores = territoryScores(PLAYER_IDS, match.arena.map(cell => cell.owner))
+  return startTiebreak({ ...match, scores }, leaders(match.playerIds, scores), 1)
+}
+
+function startTiebreak(match: Match, ids: PlayerId[], round: number): State {
+  if (ids.length === 1) return { phase: 'results', match: { ...match, winnerId: ids[0] }, completedRoundResult: null }
+  const next = { ...match, target: null, defender: null, tiebreak: { ids, round, answers: blankAnswers() } }
+  if (round === 1) {
+    next.warmupQuestion = pickUnusedQuizQuestion(match.usedQuizQuestionIds, match.questions)
+    next.usedQuizQuestionIds = [...match.usedQuizQuestionIds, next.warmupQuestion.id]
+  } else {
+    next.numericQuestion = pickUnusedNumericQuestion(match.usedNumericQuestionIds, match.numericQuestions)
+    next.usedNumericQuestionIds = [...match.usedNumericQuestionIds, next.numericQuestion.id]
+  }
+  return { phase: 'tiebreak', match: next, completedRoundResult: null }
+}
+
+function reviewTiebreak(match: Match): State {
+  const { ids: participants, round, answers } = match.tiebreak!
+  const completedRoundResult: RoundResult = round === 1
+    ? { kind: 'quiz', question: match.warmupQuestion, participants, answers }
+    : { kind: 'numeric', question: match.numericQuestion, participants, answers }
+  return { phase: 'tiebreak-review', match, completedRoundResult }
+}
+
 function finishBattleResult(match: Match): State {
   const nextRound = match.battleRound + 1
   const maxBattleRounds = maxBattleRoundsFor(match)
-  if (nextRound >= maxBattleRounds) return { phase: 'results', match: { ...match, battleRound: nextRound }, completedRoundResult: null }
+  if (nextRound >= maxBattleRounds) return settleMatch({ ...match, battleRound: nextRound })
   const attacker = nextAttacker(match.arena, match.playerIds, (match.playerIds.indexOf(match.attacker) + 1) % match.playerIds.length)
-  if (!attacker) return { phase: 'results', match: { ...match, battleRound: nextRound }, completedRoundResult: null }
+  if (!attacker) return settleMatch({ ...match, battleRound: nextRound })
   return {
     phase: 'battle-select',
     match: { ...match, battleRound: nextRound, attacker, defender: null, target: null },
@@ -563,6 +592,20 @@ export function reducer(state: State, action: Action): State {
 function advanceMatch(state: State, action: Action): State {
   const match = state.match
   switch (action.type) {
+    case 'answer-tie': {
+      const tie = match?.tiebreak
+      if (!match || !tie || state.phase !== 'tiebreak' || !tie.ids.includes(action.id) || tie.answers[action.id] !== null) return state
+      const answers = { ...tie.answers, [action.id]: action.value }
+      const next = { ...match, tiebreak: { ...tie, answers } }
+      return allAnswered(answers, tie.ids) ? reviewTiebreak(next) : { ...state, match: next }
+    }
+    case 'finish-tie': return match && state.phase === 'tiebreak' ? reviewTiebreak(match) : state
+    case 'advance-tie': {
+      const tie = match?.tiebreak
+      if (!match || !tie || state.phase !== 'tiebreak-review') return state
+      const target = tie.round === 1 ? match.warmupQuestion.correctIndex : match.numericQuestion.answer
+      return startTiebreak(match, qualifiers(tie, tie.answers, target), tie.round + 1)
+    }
     case 'start': return { phase: 'expansion', match: makeMatch(action.settings, action.questions), completedRoundResult: null }
     case 'exit': return { phase: 'home', match: null, completedRoundResult: null }
     case 'answer-expansion': {
@@ -698,7 +741,7 @@ export default function App() {
 
   const exitGame = () => { setSettingsOpen(false); setPaused(false); dispatch({ type: 'exit' }) }
   useTelegramControls(() => { setHomeScreen('menu'); exitGame() }, null, homeScreen !== 'friends' && (phase !== 'home' || homeScreen !== 'menu'))
-  const questionPhase = phase === 'expansion' || phase === 'expansion-final' || phase === 'battle-warmup' || phase === 'battle-number'
+  const questionPhase = phase === 'tiebreak' || phase === 'expansion' || phase === 'expansion-final' || phase === 'battle-warmup' || phase === 'battle-number'
   const expansionAllAnswered = match ? allAnswered(match.expansionAnswers, match.playerIds) : false
   const completedRoundKey = completedRoundResult && phase === 'expansion-review' && match
     ? `${match.expansionRound}-${completedRoundResult.kind}`
@@ -735,11 +778,15 @@ export default function App() {
   useEffect(() => {
     if (!roundResult || paused) return
     const duration = roundResult.kind === 'numeric' ? PACING.numericReview : PACING.quizReview
-    const id = window.setTimeout(() => setReviewedResult(roundResult), duration)
+    const id = window.setTimeout(() => {
+      if (phase === 'tiebreak-review') dispatch({ type: 'advance-tie' })
+      else setReviewedResult(roundResult)
+    }, duration)
     return () => window.clearTimeout(id)
-  }, [roundResult, paused])
+  }, [roundResult, paused, phase])
   const timerKey = announcementKey
   const remainingMs = useCountdown(timedPhase, QUIZ_TIME_MS, () => {
+    if (phase === 'tiebreak') return dispatch({ type: 'finish-tie' })
     if (phase === 'expansion') {
       timeline.finishInput()
       return
@@ -777,6 +824,15 @@ export default function App() {
         console.info(`[bot] ${player.name} отправил fallback-ответ ${value}`)
         send()
       }, fallbackDelay)
+    }
+    if (phase === 'tiebreak' && match.tiebreak) {
+      const tie = match.tiebreak
+      const skill = BOT_SKILL[match.settings.difficulty]
+      for (const id of tie.ids) {
+        if (id === 'you' || tie.answers[id] !== null) continue
+        const value = tie.round === 1 ? botQuizChoice(match.warmupQuestion.correctIndex, skill) : botNumericGuess(match.numericQuestion.answer, skill)
+        scheduleBotAnswer(id, botAnswerDelayMs(skill, QUIZ_TIME_MS), value, () => dispatch({ type: 'answer-tie', id, value }))
+      }
     }
     if (phase === 'expansion') {
       PLAYERS.filter((player) => match.playerIds.includes(player.id) && player.kind === 'bot' && match.expansionAnswers[player.id] === null)
@@ -889,6 +945,11 @@ export default function App() {
         {match && !roundResult && (timeline.mapVisible || (phase !== 'home' && phase !== 'results' && phase !== 'expansion' && !questionPhase)) ? <motion.div key="map" className={`map-stage ${timeline.mapReturning ? 'is-returning' : ''}`} initial={{ opacity: 0.5, y: 10, filter: 'blur(10px)' }} animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }} exit={{ opacity: 0, y: -10, filter: 'blur(10px)' }} transition={{ duration: Math.max(ANIMATION_TIMINGS.minTransition, timeline.mapReturning ? ANIMATION_TIMINGS.mapReturn : ANIMATION_TIMINGS.minTransition) / 1000 }}><MapActionBanner phase={phase} match={match} />{phase.startsWith('battle-') ? <BotBattleMap match={match} phase={phase} onChoose={(row, col) => dispatch({ type: 'select-attack', row, col })} /> : <ArenaGrid cells={match.arena} activePlayer={phase === 'expansion-capture' && match.pendingCapture === 'you' ? 'you' : null} selectableKeys={battleTargetKeys} lastCapturedKey={match.lastCapturedKey} onCapture={(row, col) => phase === 'battle-select' ? dispatch({ type: 'select-attack', row, col }) : dispatch({ type: 'capture-expansion', row, col })} />}</motion.div> : null}
         {((phase === 'expansion' && timeline.questionVisible) || (questionPhase && phase !== 'expansion' && !announcement && !roundResult)) ? <motion.div key="question" className={`question-stage ${timeline.inputExiting ? 'is-exiting' : ''}`} initial={{ opacity: 0, y: 50 }} animate={{ opacity: timeline.inputExiting ? 0 : 1, y: timeline.inputExiting ? -12 : 0 }} exit={{ opacity: 0, y: -18 }} transition={{ duration: (timeline.inputExiting ? ANIMATION_TIMINGS.inputExit : ANIMATION_TIMINGS.questionEnter) / 1000 }}>
           {phase === 'expansion' && match ? <>{expansionQueuePosition >= 0 ? <p className="queue-status">Ты в очереди захвата: {expansionQueuePosition + 1}-й</p> : null}{humanQuestion(match.expansionQuestion, match.expansionAnswers, 'expansion')}{match.expansionAnswers.you !== null && !expansionAllAnswered ? <p className="timeline-status">Ожидание соперников...</p> : null}</> : null}
+          {phase === 'tiebreak' && match?.tiebreak && <Decider
+            names={match.tiebreak.ids.map(id => PLAYER_BY_ID[id].name)}
+            question={match.tiebreak.round === 1 ? match.warmupQuestion : match.numericQuestion}
+            selected={match.tiebreak.answers.you} watching={!match.tiebreak.ids.includes('you')}
+            remainingMs={remainingMs} paused={paused} send={value => dispatch({ type: 'answer-tie', id: 'you', value })} />}
           {phase === 'expansion-final' && match ? <NumberPanel lastCell question={match.finalQuestion} remainingMs={remainingMs} disabled={finalHumanLocked || paused} answered={finalHumanLocked} onAnswer={(value) => dispatch({ type: 'answer-final', id: 'you', value, answeredAt: performance.now() })} /> : null}
           {phase === 'battle-warmup' && match && match.defender ? <><DuelLine attacker={match.attacker} defender={match.defender} />{humanQuestion(match.warmupQuestion, match.warmupAnswers, 'warmup')}</> : null}
           {phase === 'battle-number' && match && match.defender ? <><DuelLine attacker={match.attacker} defender={match.defender} />{<NumberPanel key={match.usedNumericQuestionIds.length} question={match.numericQuestion} remainingMs={remainingMs}
@@ -902,7 +963,7 @@ export default function App() {
       {roundResult ? <RoundResultOverlay result={roundResult} /> : null}
       {phase === 'expansion-between' ? <section className="panel transition-panel"><p className="kicker">Переход</p><h2>Следующий раунд скоро начнется</h2><PauseProgress progress={timeline.progress} /><div className="transition-dots" aria-hidden="true"><i /><i /><i /></div></section> : null}
       {phase === 'battle-select' && match && match.attacker === 'you' ? <p className="map-instruction">Выбери подсвеченную вражескую соту на карте</p> : null}
-      {phase === 'results' && match ? <FinalResultsScreen players={match.playerIds.map((playerId) => ({
+      {phase === 'results' && match ? <FinalResultsScreen winnerId={match.winnerId} players={match.playerIds.map((playerId) => ({
         playerId,
         name: PLAYER_BY_ID[playerId].name,
         color: PLAYER_BY_ID[playerId].accent,
@@ -942,12 +1003,14 @@ function MapActionBanner({ phase, match }: { phase: Phase; match: Match }) {
 }
 
 function PhaseBadge({ phase, match }: { phase: Phase; match: Match }) {
+  if (match.tiebreak) return <FinalBadge round={match.tiebreak.round} />
   const battle = phase.startsWith('battle') || phase === 'results'
   const maxBattleRounds = maxBattleRoundsFor(match)
   return <div className="phase-badge"><strong>{battle ? 'Битва' : 'Завоевание'}</strong><small>{battle ? `Раунд ${Math.min(match.battleRound + 1, maxBattleRounds)} / ${maxBattleRounds}` : `Раунд ${match.expansionRound}`}</small></div>
 }
 
 function RoundAnnouncement({ phase, match }: { phase: Phase; match: Match | null }) {
+  if (phase === 'tiebreak' && match?.tiebreak) return <RoundIntro title="Решающий раунд" subtitle={match.tiebreak.round === 1 ? 'Вопрос с вариантами' : 'Кто ближе к ответу?'} />
   const battle = phase.startsWith('battle')
   const numeric = phase === 'expansion-final' || phase === 'battle-number'
   const maxBattleRounds = match ? maxBattleRoundsFor(match) : MAX_BATTLE_ROUNDS
@@ -1074,6 +1137,31 @@ function DuelPair({ from, to }: { from: DuelPlayer; to: DuelPlayer }) {
   </div>
 }
 
+function FinalBadge({ round }: { round: number }) {
+  return <div className="phase-badge"><strong>Финал</strong><small>Раунд {round}</small></div>
+}
+
+function Decider({ names, question, selected, watching, remainingMs, paused, send }: {
+  names: string[]
+  question: { prompt: string; category?: string; options?: string[] }
+  selected: number | null
+  watching: boolean
+  remainingMs: number
+  paused?: boolean
+  send: (value: number) => void
+}) {
+  const locked = Boolean(paused || selected !== null || remainingMs <= 0)
+  return <>
+    <div className="decider-names">За победу · {names.join(' · ')}</div>
+    {question.options?.length
+      ? <QuestionPanel question={{ ...question, options: question.options }} remainingMs={remainingMs}
+          locked={locked} selected={selected} watching={watching} result={null} onChoose={send}
+          hint={locked ? undefined : 'Если только ты ответишь верно, ты победишь. При ничьей — числовой вопрос.'} />
+      : <NumberPanel question={{ ...question, category: 'Решающий раунд' }} remainingMs={remainingMs}
+          disabled={locked} answered={selected !== null} watching={watching} onAnswer={send} />}
+  </>
+}
+
 const spectatorHint = 'Ты наблюдаешь за дуэлью.'
 
 function QuestionPanel({ question, remainingMs, locked, selected, result, onChoose, hint, watching = false }: {
@@ -1140,15 +1228,6 @@ function mcAccuracy(player: Pick<FinalResultPlayer, 'mcCorrect' | 'mcTotal'>): n
   return player.mcTotal === 0 ? null : Math.round((player.mcCorrect / player.mcTotal) * 100)
 }
 
-function tieReason(player: FinalResultPlayer, previous: FinalResultPlayer | undefined): 'accuracy' | 'territory' | null {
-  if (!previous || player.totalScore !== previous.totalScore) return null
-  const playerAccuracy = mcAccuracy(player) ?? -1
-  const previousAccuracy = mcAccuracy(previous) ?? -1
-  if (playerAccuracy !== previousAccuracy) return 'accuracy'
-  if (player.hexCount !== previous.hexCount) return 'territory'
-  return null
-}
-
 function AnimatedNumber({ value }: { value: number }) {
   const [display, setDisplay] = useState(0)
   useEffect(() => {
@@ -1165,23 +1244,18 @@ function AnimatedNumber({ value }: { value: number }) {
   return <>{display}</>
 }
 
-function FinalResultsScreen({ players, onMenu }: { players: FinalResultPlayer[]; onMenu: () => void }) {
-  const ordered = [...players].sort((left, right) => {
-    if (right.totalScore !== left.totalScore) return right.totalScore - left.totalScore
-    const rightAccuracy = mcAccuracy(right) ?? -1
-    const leftAccuracy = mcAccuracy(left) ?? -1
-    if (rightAccuracy !== leftAccuracy) return rightAccuracy - leftAccuracy
-    return right.hexCount - left.hexCount
-  })
+function FinalResultsScreen({ players, onMenu, winnerId }: { players: FinalResultPlayer[]; onMenu: () => void; winnerId?: string }) {
+  const ordered = [...players].sort((a, b) => compareFinish(a.playerId, b.playerId, a.totalScore, b.totalScore, winnerId))
+  const decided = ordered.length > 1 && ordered[0].totalScore === ordered[1].totalScore
   return <motion.section className="final-results-screen records-results" initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }}>
     <h2 className="finish-title">Результаты матча</h2>
     {ordered[0] ? <div className="match-winner"><Character color={ordered[0].color}/><div><span className="records-eyebrow"><BadgeIcon kind="wins"/> Победитель</span><h3>{ordered[0].name}</h3></div><div className="winner-total"><AnimatedNumber value={ordered[0].totalScore} /><small>очков</small></div></div> : null}
     <div className="standings"><div className="standings-labels"><span>Место / игрок</span><span>Очки</span><span>Точность</span><span>Территории</span></div>
       {ordered.map((player, index) => <div className={`standing-row ${index === 0 ? 'is-first' : ''}`} key={player.playerId}>
-        <div className="standing-player"><span className="standing-rank">{index + 1}</span><Character color={player.color}/><div><strong>{player.name}</strong>{tieReason(player, ordered[index - 1]) ? <small>{tieReason(player, ordered[index - 1]) === 'accuracy' ? 'Место определено точностью' : 'Место определено территориями'}</small> : null}</div></div>
+        <div className="standing-player"><span className="standing-rank">{index > 1 && player.totalScore === ordered[index-1].totalScore ? 2 : index + 1}</span><Character color={player.color}/><div><strong>{player.name}</strong>{index === 0 && decided && <small>Победа в решающем раунде</small>}</div></div>
         <div><b>{player.totalScore}</b><small className="mobile-metric">Очки</small></div><div><b>{mcAccuracy(player) === null ? '—' : `${mcAccuracy(player)}%`}</b><small>{player.mcCorrect} из {player.mcTotal} верно</small></div><div><b>{player.hexCount}</b><small className="mobile-metric">Территории</small></div>
       </div>)}
-    </div><p className="records-note">При равных очках решает точность, затем число территорий.</p>
+    </div><p className="records-note">{decided ? 'При равных очках победитель определился в финале.' : 'Победил игрок с наибольшим количеством очков.'}</p>
     <button type="button" className="wood-plaque plaque-red final-menu-button" onClick={onMenu}>В главное меню</button>
   </motion.section>
 }
@@ -1429,7 +1503,7 @@ function OnlineGameView({ state, socket, viewerPlayerId, onBack }: { onBack: () 
   const questionKey = `${state.round}:${state.battleRound}:${state.usedQuestionIds.length}:${state.currentQuestion?.id}`
   const pending = useRef<string | null>(null)
   const [submitted, setSubmitted] = useState<{ key: string; value: number } | null>(null)
-  const isParticipant = Boolean(viewerPlayerId && (state.phase === 'expansion' || (['battle-number', 'battle-warmup'].includes(state.phase) && [state.activePlayerId, state.selectedAttack?.ownerId].includes(viewerPlayerId))))
+  const isParticipant = Boolean(viewerPlayerId && (state.tiebreak?.ids.includes(viewerPlayerId) || state.phase === 'expansion' || (['battle-number', 'battle-warmup'].includes(state.phase) && [state.activePlayerId, state.selectedAttack?.ownerId].includes(viewerPlayerId))))
   const answered = submitted?.key === questionKey || Boolean(viewerPlayerId && state.answerTimes[viewerPlayerId] !== undefined)
   const canAnswer = isParticipant && !answered && remainingMs > 0
   const sendAnswer = (answer: number) => {
@@ -1457,11 +1531,11 @@ function OnlineGameView({ state, socket, viewerPlayerId, onBack }: { onBack: () 
   }))
   const attacker = players.find(p => p.id === state.activePlayerId)
   const defender = players.find(p => p.id === state.selectedAttack?.ownerId)
-  const asking = phase === 'expansion' || phase === 'battle-warmup' || phase === 'battle-number'
-  const review = phase === 'expansion-review' || phase === 'battle-review'
+  const asking = phase === 'tiebreak' || phase === 'expansion' || phase === 'battle-warmup' || phase === 'battle-number'
+  const review = phase === 'tiebreak-review' || phase === 'expansion-review' || phase === 'battle-review'
   // Leave the end of the server's result window for the capture animation.
-  const numericReview = result?.correctNumber !== undefined && (phase === 'expansion-review' || phase === 'battle-review' || (phase === 'battle-result' && remainingMs > PACING.battleMap))
-  const team = players.filter(p => !battle || p === attacker || p === defender).map(p => {
+  const numericReview = result?.correctNumber !== undefined && (review || (phase === 'battle-result' && remainingMs > PACING.battleMap))
+  const team = players.filter(p => state.tiebreak ? state.tiebreak.ids.includes(p.id) : !battle || p === attacker || p === defender).map(p => {
     const answer = state.answers[p.id]
     return { ...p, answer: typeof answer === 'number' ? answer : null }
   })
@@ -1477,9 +1551,9 @@ function OnlineGameView({ state, socket, viewerPlayerId, onBack }: { onBack: () 
   return <section className="friend-match game-shell">
     <header className="topbar">
       <div className="topbar-tools">
-        <div className="phase-badge"><strong>{battle ? 'Битва' : 'Завоевание'}</strong>
+        {state.tiebreak ? <FinalBadge round={state.tiebreak.round} /> : <div className="phase-badge"><strong>{battle ? 'Битва' : 'Завоевание'}</strong>
           <small>Раунд {battle ? `${state.battleRound + 1} / ${maxBattles}` : state.round}</small>
-        </div>
+        </div>}
         <PlayerDock players={players} scores={state.scores} highlight={state.activePlayerId}
           badges={battle && active ? { [active.id]: 'атакует' } : undefined} />
         <button type="button" className="settings-button" aria-label="Главное меню" title="Главное меню" onClick={onBack}>←</button>
@@ -1488,7 +1562,9 @@ function OnlineGameView({ state, socket, viewerPlayerId, onBack }: { onBack: () 
     {asking && question ? <motion.div key={questionKey} className="question-stage"
       initial={{ opacity: 0, y: 50 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: ANIMATION_TIMINGS.questionEnter / 1000 }}>
       {battle && attacker && defender && <DuelPair from={attacker} to={defender} />}
-      {question.type === 'numeric'
+      {state.tiebreak ? <Decider names={team.map(p => p.name)} question={question}
+        selected={submitted?.key === questionKey ? submitted.value : null} watching={!isParticipant}
+        remainingMs={remainingMs} paused={!canAnswer} send={sendAnswer} /> : question.type === 'numeric'
         ? <NumberPanel lastCell={!battle} question={question} disabled={!canAnswer} answered={answered} watching={!isParticipant} remainingMs={remainingMs} onAnswer={sendAnswer} />
         : <QuestionPanel question={question} remainingMs={remainingMs} locked={!canAnswer} result={null}
             selected={submitted?.key === questionKey ? submitted.value : null} onChoose={sendAnswer}
@@ -1515,13 +1591,13 @@ function OnlineGameView({ state, socket, viewerPlayerId, onBack }: { onBack: () 
     {review && question && result?.correctOption !== undefined && <RoundReveal team={team}
       humanCorrect={viewerPlayerId && team.some(p => p.id === viewerPlayerId) ? result.correctPlayerIds.includes(viewerPlayerId) : null}
       result={{ kind: 'quiz', question: { ...question, correctIndex: result.correctOption } }} />}
-    {numericReview && <RoundReveal team={team} humanCorrect={null} result={{ kind: 'numeric', question: { answer: result.correctNumber! }, lastWinner: battle ? undefined : result.numericWinnerId ?? null }} />}
+    {numericReview && <RoundReveal team={team} humanCorrect={null} result={{ kind: 'numeric', question: { answer: result.correctNumber! }, lastWinner: battle || state.tiebreak ? undefined : result.numericWinnerId ?? null }} />}
     {notice && <p className="party-notice" role="status">{notice}</p>}
   </section>
 }
 
 function OnlineFinalResults({ state, viewerPlayerId, onMenu }: { onMenu: () => void; state: MultiplayerGameState; viewerPlayerId: string | null }) {
-  return <FinalResultsScreen players={state.players.filter((player) => !player.botReplacementFor).map((player) => ({
+  return <FinalResultsScreen winnerId={state.winnerId} players={state.players.filter((player) => !player.botReplacementFor).map((player) => ({
     playerId: player.id,
     name: player.id === viewerPlayerId ? 'Ты' : player.name,
     color: player.color,

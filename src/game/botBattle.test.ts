@@ -83,3 +83,60 @@ it('ignores spectator submissions during both stages of a bot duel', () => {
  state.phase = 'battle-number'
  expect(reducer(state,{type:'answer-number',id:'you',value:42})).toBe(state)
 })
+
+function finishWith(owners: ('you' | 'alex' | 'marina')[]) {
+ const state = reducer({ phase:'home', match:null, completedRoundResult:null }, {
+  type:'start', settings:defaultBotSettings([]),
+  questions:[{ id:'test', prompt:'Test', options:['a','b','c','d'], correctIndex:0 }],
+ })
+ const match = state.match!
+ match.arena = owners.map((owner, col) => ({ owner, col, row:0 }))
+ match.battleRound = 8
+ match.mcStats.you = { correct:10, total:10 }
+ match.mcStats.alex = { correct:0, total:10 }
+ return reducer({ ...state, phase:'battle-result' }, { type:'finish-battle-result' })
+}
+
+it('does not break a tie for second place', () => {
+ const state = finishWith(['you','you','alex','alex','marina','marina','marina'])
+ expect(state.phase).toBe('results')
+ expect(state.match?.winnerId).toBe('marina')
+})
+
+it('only the leaders can decide the match, regardless of earlier accuracy', () => {
+ let state = finishWith(['you','you','you','alex','alex','alex','marina'])
+ expect(state.match?.tiebreak?.ids).toEqual(['you','alex'])
+ const correct = state.match!.warmupQuestion.correctIndex
+ expect(reducer(state,{ type:'answer-tie', id:'marina', value:correct })).toBe(state)
+ state = reducer(state,{ type:'answer-tie', id:'alex', value:correct })
+ state = reducer(state,{ type:'answer-tie', id:'you', value:(correct + 1) % 4 })
+ expect(state.phase).toBe('tiebreak-review')
+ state = reducer(state,{ type:'advance-tie' })
+ expect(state.phase).toBe('results')
+ expect(state.match?.winnerId).toBe('alex')
+ expect(state.match?.scores).toEqual({ you:300, alex:300, marina:100 })
+})
+
+it('keeps only the best players and repeats tied numeric questions without a speed bonus', () => {
+ let state = finishWith(['you','alex','marina'])
+ const original = state.match!.arena
+ const correct = state.match!.warmupQuestion.correctIndex
+ for (const id of ['alex','marina','you'] as const) {
+  state = reducer(state,{ type:'answer-tie', id, value:id === 'you' ? (correct+1)%4 : correct })
+ }
+ state = reducer(state,{ type:'advance-tie' })
+ expect(state.match?.tiebreak?.ids).toEqual(['alex','marina'])
+ for (const delta of [0,2]) {
+  const target = state.match!.numericQuestion.answer
+  state = reducer(state,{ type:'answer-tie', id:'alex', value:target-delta })
+  state = reducer(state,{ type:'answer-tie', id:'marina', value:target+delta })
+  state = reducer(state,{ type:'advance-tie' })
+  expect(state.phase).toBe('tiebreak')
+ }
+ expect(state.match?.tiebreak?.round).toBe(4)
+ state = reducer(state,{ type:'answer-tie', id:'marina', value:42 })
+ state = reducer(state,{ type:'finish-tie' })
+ state = reducer(state,{ type:'advance-tie' })
+ expect(state.match?.winnerId).toBe('marina')
+ expect(state.match?.arena).toBe(original)
+})

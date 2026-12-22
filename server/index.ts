@@ -89,7 +89,7 @@ function authenticate(initData: string, devSeed?: unknown, browserGuest?: Browse
 
 export function publicState(state: MultiplayerGameState): MultiplayerGameState {
   // Reveal submissions only while displaying the closed question's results.
-  const reveal = state.phase === 'expansion-review' || state.phase === 'battle-review'
+  const reveal = state.phase === 'tiebreak-review' || state.phase === 'expansion-review' || state.phase === 'battle-review'
     || (state.phase === 'battle-result' && state.currentQuestion?.type === 'numeric')
   return { ...state, answers: reveal ? { ...state.answers } : {} }
 }
@@ -109,7 +109,7 @@ function schedulePhaseTimer(state: MultiplayerGameState): void {
   phaseTimers.set(state.roomId, setTimeout(() => {
     const current = store.getRoomById(state.roomId)
     if (!current || current.timerEndsAt !== timerEndsAt || current.phase !== phase || current.round !== round || current.battleRound !== battleRound) return
-    if (current.phase === 'expansion') {
+    if (current.phase === 'tiebreak' || current.phase === 'expansion') {
       const reviewed = store.finishAnswering(current.roomId)
       log(reviewed.roomId, `Раунд ${reviewed.round}: ответы закрыты`)
       emitState(reviewed)
@@ -125,7 +125,7 @@ function schedulePhaseTimer(state: MultiplayerGameState): void {
       emitState(store.completeCapturePause(current.roomId))
       return
     }
-    if (['battle-approach', 'battle-review', 'battle-result'].includes(current.phase)) {
+    if (['battle-approach', 'battle-review', 'battle-result', 'tiebreak-review'].includes(current.phase)) {
       emitState(store.advanceBattle(current.roomId))
       return
     }

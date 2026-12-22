@@ -1,6 +1,7 @@
+import type { Tiebreak } from './tiebreak'
 export type MultiplayerPlayerStatus = 'connected' | 'disconnected' | 'bot'
 export type MultiplayerRoomStatus = 'waiting' | 'playing' | 'finished'
-export type MultiplayerPhase = 'lobby' | 'expansion' | 'expansion-review' | 'expansion-capture' | 'expansion-between' | 'battle-select' | 'battle-approach' | 'battle-warmup' | 'battle-review' | 'battle-result' | 'battle-number' | 'results'
+export type MultiplayerPhase = 'lobby' | 'expansion' | 'expansion-review' | 'expansion-capture' | 'expansion-between' | 'battle-select' | 'battle-approach' | 'battle-warmup' | 'battle-review' | 'battle-result' | 'battle-number' | 'tiebreak' | 'tiebreak-review' | 'results'
 export type MultiplayerPlayerId = string
 
 export type MultiplayerRoomSettings = {
@@ -59,6 +60,8 @@ export type MultiplayerGameState = {
   roomCode: string
   status: MultiplayerRoomStatus
   phase: MultiplayerPhase
+  tiebreak?: Tiebreak
+  winnerId?: string
   hostPlayerId: MultiplayerPlayerId
   settings: MultiplayerRoomSettings
   players: MultiplayerPlayer[]
