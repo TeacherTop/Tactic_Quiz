@@ -1,3 +1,4 @@
+import { botAnswerDelayMs } from '../src/game/bots'
 import { normalizeNickname, validNickname } from '../shared/profile'
 import { PACING } from '../shared/pacing'
 import 'dotenv/config'
@@ -31,7 +32,7 @@ const server = http.createServer(app)
 const store = new GameRoomStore()
 const actionBuckets = new Map<string, { startedAt: number; count: number }>()
 const phaseTimers = new Map<string, ReturnType<typeof setTimeout>>()
-const scheduledBotTurns = new Set<string>()
+const scheduledBotTurns = new Map<string, Map<string, ReturnType<typeof setTimeout>>>()
 function isAllowedOrigin(origin: string | undefined): boolean {
   return !origin
     || CLIENT_ORIGINS.includes(origin)
@@ -110,6 +111,11 @@ function schedulePhaseTimer(state: MultiplayerGameState): void {
   phaseTimers.set(state.roomId, setTimeout(() => {
     const current = store.getRoomById(state.roomId)
     if (!current || current.timerEndsAt !== timerEndsAt || current.phase !== phase || current.round !== round || current.battleRound !== battleRound) return
+    if (current.phase === 'battle-select' || current.phase === 'expansion-capture') {
+      store.automaticMove(current)
+      emitState(current)
+      return
+    }
     if (current.phase === 'tiebreak' || current.phase === 'expansion') {
       const reviewed = store.finishAnswering(current.roomId)
       log(reviewed.roomId, `Раунд ${reviewed.round}: ответы закрыты`)
@@ -139,28 +145,31 @@ function schedulePhaseTimer(state: MultiplayerGameState): void {
 }
 
 function scheduleBotTurn(state: MultiplayerGameState): void {
-  if (!state.activePlayerId) return
-  const active = state.players.find((player) => player.id === state.activePlayerId)
-  if (!active || active.status !== 'disconnected' || !['expansion-capture', 'battle-select'].includes(state.phase)) return
-  const { phase, activePlayerId: scheduledPlayer, round, battleRound } = state
-  const key = `${state.roomId}:${state.phase}:${state.activePlayerId}:${state.updatedAt}`
-  if (scheduledBotTurns.has(key)) return
-  scheduledBotTurns.add(key)
-  setTimeout(() => {
-    const current = store.getRoomById(state.roomId)
-    scheduledBotTurns.delete(key)
-    if (!current || current.activePlayerId !== scheduledPlayer || current.phase !== phase || current.round !== round || current.battleRound !== battleRound || current.players.find(p => p.id === scheduledPlayer)?.status !== 'disconnected') return
-    const activePlayerId = current.activePlayerId
-    if (!activePlayerId) return
-    const targetKey = current.availableHexes[0]
-    if (!targetKey) return
-    const [row, col] = targetKey.split(':').map(Number)
-    const next = current.phase === 'battle-select'
-      ? store.chooseAttack(current.roomId, activePlayerId, row, col)
-      : store.selectHex(current.roomId, activePlayerId, row, col)
-    log(next.roomId, `Бот ${active.name} сделал ход ${row}:${col}`)
-    emitState(next)
-  }, phase === 'battle-select' ? PACING.botAttack : 1500)
+  const {roomId, timerEndsAt, phase} = state
+  const jobs = scheduledBotTurns.get(roomId) ?? new Map<string, ReturnType<typeof setTimeout>>()
+  const pending = new Set<string>()
+  if (timerEndsAt) for (const {id} of store.pendingBots(state)) {
+    const key = [phase, timerEndsAt, id].join(':')
+    pending.add(key)
+    if (jobs.has(key)) continue
+    const delay = phase === 'battle-select' ? PACING.botAttack :
+      phase === 'expansion-capture' ? 1600 : botAnswerDelayMs(0.65, 20000)
+    const timer = setTimeout(() => {
+      if (jobs.get(key) !== timer) return
+      jobs.delete(key)
+      const current = store.getRoomById(roomId)
+      if (!current || current.phase !== phase || current.timerEndsAt !== timerEndsAt || Date.now() >= timerEndsAt) return
+      store.playBot(current, id)
+      emitState(current)
+    }, Math.max(0, Math.min(delay, timerEndsAt - Date.now() - 150)))
+    jobs.set(key, timer)
+  }
+  for (const [key, timer] of jobs) if (!pending.has(key)) {
+    clearTimeout(timer)
+    jobs.delete(key)
+  }
+  if (jobs.size) scheduledBotTurns.set(roomId, jobs)
+  else scheduledBotTurns.delete(roomId)
 }
 
 function rateLimit(socketId: string): void {
@@ -212,6 +221,10 @@ app.post('/api/join-room', (req, res) => {
 
 io.on('connection', (socket) => {
   console.info(`[socket:${socket.id}] connected`)
+
+  socket.on('clock_sync', ack => {
+    if (typeof ack === 'function') ack(Date.now())
+  })
 
   socket.on('join_room', (payload, ack) => {
     acknowledge(ack, () => {
@@ -267,6 +280,8 @@ io.on('connection', (socket) => {
       rateLimit(socket.id)
       if (socket.data.roomId !== payload.roomId) throw new Error('Игрок не привязан к этой комнате')
       if (!socket.data.playerId) throw new Error('Игрок не привязан к комнате')
+      const deadline = store.getRoomById(payload.roomId)?.timerEndsAt
+      if (!deadline || Date.now() >= deadline) throw new Error('Время выбора истекло')
       const state = store.selectHex(payload.roomId, socket.data.playerId, payload.row, payload.col)
       log(payload.roomId, `${socket.data.playerId} выбрал соту ${payload.row}:${payload.col}`)
       emitState(state)
@@ -278,6 +293,8 @@ io.on('connection', (socket) => {
       rateLimit(socket.id)
       if (socket.data.roomId !== payload.roomId) throw new Error('Игрок не привязан к этой комнате')
       if (!socket.data.playerId) throw new Error('Игрок не привязан к комнате')
+      const deadline = store.getRoomById(payload.roomId)?.timerEndsAt
+      if (!deadline || Date.now() >= deadline) throw new Error('Время выбора истекло')
       const state = store.chooseAttack(payload.roomId, socket.data.playerId, payload.row, payload.col)
       log(payload.roomId, `${socket.data.playerId} выбрал атаку ${payload.row}:${payload.col}`)
       emitState(state)

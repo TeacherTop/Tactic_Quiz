@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffectEvent, useEffect, useMemo, useRef, useState } from 'react'
 import type { PlayerId } from '../game/types'
 
 export const ANIMATION_TIMINGS = {
@@ -63,11 +63,15 @@ export function useGameTimeline({
   pendingCapture,
   lastCapturedKey,
   paused,
-  onFinishExpansion,
-  onFinishExpansionReview,
-  onFinishExpansionBetween,
-  onBotCapture,
+  onFinishExpansion: onFinishExpansionCallback,
+  onFinishExpansionReview: onFinishExpansionReviewCallback,
+  onFinishExpansionBetween: onFinishExpansionBetweenCallback,
+  onBotCapture: onBotCaptureCallback,
 }: Args) {
+  const onFinishExpansion = useEffectEvent(onFinishExpansionCallback)
+  const onFinishExpansionReview = useEffectEvent(onFinishExpansionReviewCallback)
+  const onFinishExpansionBetween = useEffectEvent(onFinishExpansionBetweenCallback)
+  const onBotCapture = useEffectEvent(onBotCaptureCallback)
   const [step, setStep] = useState<ExpansionTimelineStep>('idle')
   const [progress, setProgress] = useState(0)
   const queuedAnswer = useRef<QueuedAnswer>(null)
@@ -112,7 +116,7 @@ export function useGameTimeline({
   useEffect(() => {
     if (paused || step !== 'input-exiting') return
     return runAfter(onFinishExpansion, ANIMATION_TIMINGS.inputExit + ANIMATION_TIMINGS.inputExitPause)
-  }, [onFinishExpansion, paused, step])
+  }, [paused, step])
 
   useEffect(() => {
     if (phase !== 'expansion-review' || !completedRoundKey || lastCompletedRound.current === completedRoundKey) return
@@ -124,7 +128,7 @@ export function useGameTimeline({
   useEffect(() => {
     if (paused || step !== 'map-return') return
     return runAfter(onFinishExpansionReview, ANIMATION_TIMINGS.mapReturn)
-  }, [onFinishExpansionReview, paused, step])
+  }, [paused, step])
 
   useEffect(() => {
     if (phase !== 'expansion-capture') return
@@ -134,19 +138,19 @@ export function useGameTimeline({
   useEffect(() => {
     if (paused || phase !== 'expansion-capture' || step !== 'capture' || pendingCapture === 'you') return
     return runAfter(onBotCapture, randomBotCaptureDelay())
-  }, [onBotCapture, paused, pendingCapture, phase, step])
+  }, [paused, pendingCapture, phase, step])
 
   useEffect(() => {
     if (phase !== 'expansion-capture' || pendingCapture || !lastCapturedKey) return
     setStep('post-capture')
     return runAfter(onFinishExpansionReview, ANIMATION_TIMINGS.territoryCapture)
-  }, [lastCapturedKey, onFinishExpansionReview, pendingCapture, phase])
+  }, [lastCapturedKey, pendingCapture, phase])
 
   useEffect(() => {
     if (phase !== 'expansion-between' || paused) return
     setStep('between-rounds')
     return runAfter(onFinishExpansionBetween, ANIMATION_TIMINGS.betweenRounds)
-  }, [onFinishExpansionBetween, paused, phase])
+  }, [paused, phase])
 
   useEffect(() => {
     const pauseDurations: Partial<Record<ExpansionTimelineStep, number>> = {

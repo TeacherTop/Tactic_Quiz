@@ -1,32 +1,11 @@
+import { cellKey } from '../game/arena'
+import { boardBox, centerFor, pointsFor } from '../game/hexGeometry'
+import { TerritoryBorders } from './TerritoryBorders'
 import { BattleEffect } from './BattleEffect'
 import { Character } from './Character'
 import { TerrainMark } from './TerrainMark'
 import { motion, useReducedMotion } from 'framer-motion'
 import type { MultiplayerGameState } from '../../shared/multiplayer'
-
-const HEX_SIZE = 34
-const HEX_HEIGHT = Math.sqrt(3) * HEX_SIZE
-const VIEWBOX_WIDTH = 480
-const VIEWBOX_HEIGHT = 530
-
-function centerFor(row: number, col: number): [number, number] {
-  return [
-    VIEWBOX_WIDTH / 2 + row * HEX_SIZE * 1.5,
-    VIEWBOX_HEIGHT / 2 + (col + row / 2) * HEX_HEIGHT,
-  ]
-}
-
-function pointsFor(row: number, col: number): string {
-  const [centerX, centerY] = centerFor(row, col)
-  return Array.from({ length: 6 }, (_, index) => {
-    const angle = (Math.PI / 3) * index
-    return `${centerX + HEX_SIZE * Math.cos(angle)},${centerY + HEX_SIZE * Math.sin(angle)}`
-  }).join(' ')
-}
-
-function cellKey(row: number, col: number): string {
-  return `${row}:${col}`
-}
 
 export function OnlineArenaGrid({ state, onChoose, viewerPlayerId, capturedKey }: { capturedKey?: string | null; viewerPlayerId: string | null; state: Pick<MultiplayerGameState, 'arena' | 'players' | 'availableHexes' | 'activePlayerId' | 'selectedAttack' | 'phase' | 'roundResult' | 'battleRound'>; onChoose: (row: number, col: number) => void }) {
   const reducedMotion = useReducedMotion()
@@ -34,18 +13,16 @@ export function OnlineArenaGrid({ state, onChoose, viewerPlayerId, capturedKey }
   const ownerById = new Map(state.players.map((player) => [player.id, player]))
   const active = state.players.find((player) => player.id === state.activePlayerId)
 
-  const radius = Math.max(1, ...state.arena.map(({row,col}) => Math.max(Math.abs(row),Math.abs(col),Math.abs(row+col))))
-  const width = (3 * radius + 3.5) * HEX_SIZE
-  const height = (2 * radius + 1) * HEX_HEIGHT + HEX_SIZE * 2
+  const { viewBox } = boardBox(state.arena)
   const target = state.selectedAttack
   const origin = target && state.arena.find(cell => cell.ownerId === state.activePlayerId && Math.max(Math.abs(cell.row - target.row), Math.abs(cell.col - target.col), Math.abs(cell.row + cell.col - target.row - target.col)) === 1)
-  const targetCenter = target ? centerFor(target.row, target.col) : [0, 0]
-  const originCenter = origin ? centerFor(origin.row, origin.col) : targetCenter
+  const targetCenter = target ? centerFor(target) : [0, 0]
+  const originCenter = origin ? centerFor(origin) : targetCenter
   const approaching = state.phase === 'battle-approach'
   const lost = state.phase === 'battle-result' && state.roundResult?.battleWinnerId !== state.activePlayerId
 
   return <motion.section className="arena-board-wrap online-svg-arena" aria-label="Онлайн-арена" initial={{ opacity: 0.5, y: 10, filter: 'blur(10px)' }} animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }} transition={{ duration: 0.8 }}>
-    <svg className="arena-board" viewBox={`${(VIEWBOX_WIDTH-width)/2} ${(VIEWBOX_HEIGHT-height)/2} ${width} ${height}`} role="grid" aria-label="Онлайн гексагональная арена" style={{ ['--active-color' as string]: active?.color ?? '#fff' }}>
+    <svg className="arena-board" viewBox={viewBox} role="grid" aria-label="Онлайн гексагональная арена" style={{ ['--active-color' as string]: active?.color ?? '#fff' }}>
       {state.arena.map((cell) => {
         const key = cellKey(cell.row, cell.col)
         const owner = cell.ownerId ? ownerById.get(cell.ownerId) : null
@@ -72,11 +49,13 @@ export function OnlineArenaGrid({ state, onChoose, viewerPlayerId, capturedKey }
             }
           }}
         >
-          <polygon points={pointsFor(cell.row, cell.col)} className={`arena-cell-fill${state.phase === 'battle-result' && state.roundResult?.battleWinnerId === state.activePlayerId && target?.row === cell.row && target?.col === cell.col ? ' is-battle-won' : ''}`} style={owner ? { fill: owner.color, ['--capture-from' as string]: ownerById.get(target?.ownerId ?? '')?.color ?? owner.color, ['--capture-to' as string]: owner.color } : undefined} />
-          <TerrainMark center={centerFor(cell.row, cell.col)} color={owner?.color} available={selectable}
+          <polygon points={pointsFor(cell)} className={`arena-cell-fill${state.phase === 'battle-result' && state.roundResult?.battleWinnerId === state.activePlayerId && target?.row === cell.row && target?.col === cell.col ? ' is-battle-won' : ''}`} style={owner ? { fill: owner.color, ['--capture-from' as string]: ownerById.get(target?.ownerId ?? '')?.color ?? owner.color, ['--capture-to' as string]: owner.color } : undefined} />
+          {selectable && state.phase === 'battle-select' && <polygon className="attack-outline" points={pointsFor(cell, .82)} />}
+          <TerrainMark center={centerFor(cell)} color={owner?.color} available={selectable}
             captured={capturedKey === key} variant={Math.abs(cell.row-cell.col)%3} />
         </motion.g>
       })}
+      <TerritoryBorders cells={state.arena} ownerOf={cell => cell.ownerId} />
       {target && active && (approaching || lost) && !reducedMotion ? <motion.g
         key={`attacker-${state.battleRound}-${state.phase === 'battle-result' ? 'result' : 'attack'}`}
         className="online-warrior"

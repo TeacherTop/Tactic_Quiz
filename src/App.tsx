@@ -24,8 +24,8 @@ import {
   getAttackTargets,
   getAvailableCells,
 } from './game/arena'
-import { botAnswerDelayMs, botNumericGuess, botQuizChoice } from './game/bots'
-import { emptyScores, pickRandom, QUIZ_TIME_MS } from './game/engine'
+import { strategicTarget, botAnswerDelayMs, botNumericGuess, botQuizChoice } from './game/bots'
+import { emptyScores, QUIZ_TIME_MS } from './game/engine'
 import { PLAYER_BY_ID, PLAYERS } from './game/players'
 import type { ArenaCell, NumericQuestion, PlayerId, QuizQuestion } from './game/types'
 import { useQuestionLayout } from './hooks/useQuestionLayout'
@@ -750,6 +750,17 @@ export default function App() {
   const completedRoundKey = completedRoundResult && phase === 'expansion-review' && match
     ? `${match.expansionRound}-${completedRoundResult.kind}`
     : null
+  const chooseAutomatically = () => {
+    if (!match) return
+    const attack = phase === 'battle-select'
+    const id = attack ? match.attacker : match.pendingCapture
+    if (!id) return
+    const legal = attack
+      ? new Set(getAttackTargets(match.arena, id).map(cell => cellKey(cell.row, cell.col)))
+      : getAvailableCells(match.arena, id)
+    const target = strategicTarget(match.arena, legal, id, id === 'you' ? 0.65 : BOT_SKILL[match.settings.difficulty])
+    if (target) dispatch({ type: attack ? 'select-attack' : 'capture-expansion', row: target.row, col: target.col })
+  }
   const timeline = useGameTimeline({
     phase,
     round: match?.expansionRound ?? 0,
@@ -761,13 +772,7 @@ export default function App() {
     onFinishExpansion: () => dispatch({ type: 'finish-expansion' }),
     onFinishExpansionReview: () => dispatch({ type: 'finish-expansion-review' }),
     onFinishExpansionBetween: () => dispatch({ type: 'finish-expansion-between' }),
-    onBotCapture: () => {
-      if (!match?.pendingCapture) return
-      const key = [...getAvailableCells(match.arena, match.pendingCapture)][0]
-      if (!key) return
-      const [row, col] = key.split(':').map(Number)
-      dispatch({ type: 'capture-expansion', row, col })
-    },
+    onBotCapture: chooseAutomatically,
   })
   const shouldAnnounce = questionPhase && phase !== 'expansion' && Boolean(match)
   const roundResult = phase !== 'expansion-review' && completedRoundResult !== reviewedResult ? completedRoundResult : null
@@ -834,14 +839,14 @@ export default function App() {
       const skill = BOT_SKILL[match.settings.difficulty]
       for (const id of tie.ids) {
         if (id === 'you' || tie.answers[id] !== null) continue
-        const value = tie.round === 1 ? botQuizChoice(match.warmupQuestion.correctIndex, skill) : botNumericGuess(match.numericQuestion.answer, skill)
+        const value = tie.round === 1 ? botQuizChoice(match.warmupQuestion.correctIndex, skill, match.warmupQuestion.options.length) : botNumericGuess(match.numericQuestion.answer, skill)
         scheduleBotAnswer(id, botAnswerDelayMs(skill, QUIZ_TIME_MS), value, () => dispatch({ type: 'answer-tie', id, value }))
       }
     }
     if (phase === 'expansion') {
       PLAYERS.filter((player) => match.playerIds.includes(player.id) && player.kind === 'bot' && match.expansionAnswers[player.id] === null)
         .forEach((player) => {
-          const value = botQuizChoice(match.expansionQuestion.correctIndex, BOT_SKILL[match.settings.difficulty])
+          const value = botQuizChoice(match.expansionQuestion.correctIndex, BOT_SKILL[match.settings.difficulty], match.expansionQuestion.options.length)
           scheduleBotAnswer(player.id, botAnswerDelayMs(BOT_SKILL[match.settings.difficulty], QUIZ_TIME_MS), value, () => dispatch({ type: 'answer-expansion', id: player.id, pick: value, answeredAt: performance.now() }))
         })
     }
@@ -853,14 +858,13 @@ export default function App() {
         })
     }
     if (phase === 'battle-select' && PLAYER_BY_ID[match.attacker].kind === 'bot') {
-      const target = pickRandom(getAttackTargets(match.arena, match.attacker), 1)[0]
-      if (target) schedule(() => dispatch({ type: 'select-attack', row: target.row, col: target.col }), PACING.botAttack)
+      schedule(chooseAutomatically, PACING.botAttack)
     }
     if (phase === 'battle-warmup' && match.defender) {
       [match.attacker, match.defender]
         .filter((id) => match.warmupAnswers[id] === null && PLAYER_BY_ID[id].kind === 'bot')
         .forEach((id) => {
-          const value = botQuizChoice(match.warmupQuestion.correctIndex, BOT_SKILL[match.settings.difficulty])
+          const value = botQuizChoice(match.warmupQuestion.correctIndex, BOT_SKILL[match.settings.difficulty], match.warmupQuestion.options.length)
           scheduleBotAnswer(id, botAnswerDelayMs(BOT_SKILL[match.settings.difficulty], QUIZ_TIME_MS), value, () => dispatch({ type: 'answer-warmup', id, pick: value }))
         })
     }
@@ -915,6 +919,9 @@ export default function App() {
         ? match.expansionQueue[0] ?? null
         : match.pendingCapture ?? null
     : null
+  const selecting = !roundResult && (phase === 'battle-select' || (phase === 'expansion-capture' && Boolean(match?.pendingCapture)))
+  const selectionMs = useCountdown(selecting, PACING.selection, chooseAutomatically,
+    announcementKey + '-' + activeTurn + '-' + match?.captureIndex, paused)
   const finalHumanLocked = match?.finalAnswers.you !== null
 
   useEffect(() => {
@@ -936,7 +943,7 @@ export default function App() {
   return <div className={`arena ${phase === 'home' ? '' : `game-shell game-phase-${phase}`}`}>
     {phase !== 'home' ? <header className="topbar">
       <div><p className="kicker">Арена</p><h1>Ближе всех</h1></div>
-      {match ? <div className="topbar-tools"><PhaseBadge phase={phase} match={match} /><PlayerDock players={match.playerIds.map(id => id === 'you' && profile.nickname ? { ...PLAYER_BY_ID[id], name:profile.nickname } : PLAYER_BY_ID[id])} scores={match.scores} highlight={activeTurn} badges={{ [match.attacker]: phase.startsWith('battle') ? 'атакует' : undefined }} /><div className={`settings-menu${settingsOpen ? ' is-open' : ''}`}><button type="button" className="settings-button" aria-label="Настройки" aria-expanded={settingsOpen} onClick={() => setSettingsOpen((open) => !open)}><span aria-hidden="true">⚙</span></button>{settingsOpen ? <div className="settings-popover"><button type="button" className="pause-button" onClick={togglePause}>{paused ? 'Продолжить' : 'Приостановить игру'}</button><button type="button" className="exit-button" onClick={exitGame}>Выйти из игры</button></div> : null}</div></div> : null}
+      {match ? <div className="topbar-tools"><PhaseBadge phase={phase} match={match} /><PlayerDock players={match.playerIds.map(id => id === 'you' && profile.nickname ? { ...PLAYER_BY_ID[id], name:profile.nickname } : PLAYER_BY_ID[id])} scores={match.scores} highlight={activeTurn} selectionMs={selecting ? selectionMs : undefined} badges={{ [match.attacker]: phase.startsWith('battle') ? 'атакует' : undefined }} /><div className={`settings-menu${settingsOpen ? ' is-open' : ''}`}><button type="button" className="settings-button" aria-label="Настройки" aria-expanded={settingsOpen} onClick={() => setSettingsOpen((open) => !open)}><span aria-hidden="true">⚙</span></button>{settingsOpen ? <div className="settings-popover"><button type="button" className="pause-button" onClick={togglePause}>{paused ? 'Продолжить' : 'Приостановить игру'}</button><button type="button" className="exit-button" onClick={exitGame}>Выйти из игры</button></div> : null}</div></div> : null}
     </header> : null}
     <main className="stage">
       {phase === 'home' && homeScreen === 'profile' ? <ProfileScreen profile={profile} onSave={setProfile} history={readPveHistory()} stats={readPveStats()} onBack={() => setHomeScreen('menu')} onHistory={() => setHomeScreen('history')} /> : null}
@@ -1454,19 +1461,43 @@ function FriendsScreen({ onBack }: { onBack: () => void }) {
   </section>
 }
 
-function useServerRemainingMs(timerEndsAt: number | null): number {
-  const [now, setNow] = useState(() => Date.now())
+function useServerRemainingMs(timerEndsAt: number | null, socket: MultiplayerSocket | null): number {
+  const [offset, setOffset] = useState(() => Date.now() - performance.now())
+  const [now, setNow] = useState(() => performance.now())
+  useEffect(() => {
+    if (!socket) return
+    let disposed = false
+    const sync = () => {
+      if (!socket.connected) return
+      const start = performance.now()
+      socket.timeout(4000).emit('clock_sync', (error, serverTime) => {
+        if (disposed || error || !Number.isFinite(serverTime)) return
+        const end = performance.now()
+        setOffset(serverTime - (start + end) / 2)
+        setNow(end)
+      })
+    }
+    sync()
+    socket.on('connect', sync)
+    document.addEventListener('visibilitychange', sync)
+    const id = window.setInterval(sync, 15000)
+    return () => {
+      disposed = true
+      socket.off('connect', sync)
+      document.removeEventListener('visibilitychange', sync)
+      window.clearInterval(id)
+    }
+  }, [socket])
   useEffect(() => {
     if (!timerEndsAt) return
-    setNow(Date.now())
-    const id = window.setInterval(() => setNow(Date.now()), 100)
+    const id = window.setInterval(() => setNow(performance.now()), 50)
     return () => window.clearInterval(id)
   }, [timerEndsAt])
-  return timerEndsAt ? Math.max(0, timerEndsAt - now) : 0
+  return timerEndsAt ? Math.max(0, timerEndsAt - offset - now) : 0
 }
 
 function OnlineGameView({ state, socket, viewerPlayerId, onBack }: { onBack: () => void; state: MultiplayerGameState; socket: MultiplayerSocket | null; viewerPlayerId: string | null }) {
-  const remainingMs = useServerRemainingMs(state.timerEndsAt)
+  const remainingMs = useServerRemainingMs(state.timerEndsAt, socket)
   const active = state.players.find((player) => player.id === state.activePlayerId)
   const [notice, setNotice] = useState('')
   const questionKey = `${state.round}:${state.battleRound}:${state.usedQuestionIds.length}:${state.currentQuestion?.id}`
@@ -1485,6 +1516,7 @@ function OnlineGameView({ state, socket, viewerPlayerId, onBack }: { onBack: () 
     })
   }
   const chooseHex = (row: number, col: number) => {
+    if (!socket?.connected || remainingMs <= 0) return
     const event = state.phase === 'battle-select' ? 'attack_chosen' : 'hex_selected'
     socket?.emit(event, { roomId: state.roomId, row, col }, (response) => {
       setNotice(response.ok ? '' : response.error)
@@ -1496,7 +1528,7 @@ function OnlineGameView({ state, socket, viewerPlayerId, onBack }: { onBack: () 
   const { phase, currentQuestion: question, roundResult: result } = state
   const battle = phase.startsWith('battle-')
   const players = state.players.filter(p => !p.botReplacementFor).map(p => ({
-    id: p.id, name: p.id === viewerPlayerId && !p.nickname ? 'Ты' : p.name, accent: p.color,
+    id: p.id, name: p.status === 'disconnected' ? '🤖 ' + p.name : p.id === viewerPlayerId && !p.nickname ? 'Ты' : p.name, accent: p.color,
   }))
   const attacker = players.find(p => p.id === state.activePlayerId)
   const defender = players.find(p => p.id === state.selectedAttack?.ownerId)
@@ -1524,6 +1556,7 @@ function OnlineGameView({ state, socket, viewerPlayerId, onBack }: { onBack: () 
           <small>Раунд {battle ? `${state.battleRound + 1} / ${maxBattles}` : state.round}</small>
         </div>}
         <PlayerDock players={players} scores={state.scores} highlight={state.activePlayerId}
+          selectionMs={phase === 'expansion-capture' || phase === 'battle-select' ? remainingMs : undefined}
           badges={battle && active ? { [active.id]: 'атакует' } : undefined} />
         <button type="button" className="settings-button" aria-label="Главное меню" title="Главное меню" onClick={onBack}>←</button>
       </div>

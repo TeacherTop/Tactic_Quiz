@@ -678,3 +678,28 @@
   text-align:center; font-weight:800; color:#632b17; overflow-wrap:anywhere;
   padding:6px 12px; background:#fff1b7; border:2px solid #944021; border-radius:14px;
 }
+
+/* A narrow overlap seals antialiasing gaps. Only the border layer divides owners. */
+#root .arena-board .arena-cell.is-owned .arena-cell-fill {
+  stroke:var(--owner-color); stroke-width:1.2; stroke-linejoin:round;
+}
+#root .arena-board .arena-cell.is-owned .tile-rim { display:none }
+#root .arena-board .attack-outline {
+  pointer-events:none; fill:none; stroke:#ffe749; stroke-width:3; stroke-linejoin:round;
+  filter:drop-shadow(0 1px 1px #74330c);
+}
+#root .arena-board .arena-cell:is(:hover,:focus-visible) .attack-outline { stroke:#fff; stroke-width:4 }
+
+#root .dock-card.is-turn:has(.selection-clock) {
+  overflow:visible;
+  box-shadow:0 3px var(--accent),0 0 0 4px #473852;
+}
+.selection-clock {
+  position:absolute; inset:-5px; width:calc(100% + 10px); height:calc(100% + 10px);
+  pointer-events:none; z-index:2; overflow:visible;
+}
+.selection-clock rect {
+  x:2px; y:2px; width:calc(100% - 4px); height:calc(100% - 4px);
+  fill:none; stroke-width:4px; stroke-linecap:round;
+  transition:stroke-dashoffset 55ms linear,stroke .25s;
+}

@@ -115,3 +115,83 @@ it('runs the deciding quiz and numeric replays on server deadlines without leaki
   expect(room.winnerId).toBe(b)
   expect(room.scores).toEqual({ [a]:300, [b]:300, [observer.playerId]:100 })
 })
+
+function timedRoom() {
+  vi.useFakeTimers()
+  const {state: room} = store.createRoom({id: 9800, first_name: 'Host'})
+  const user = {id: 9801, first_name: 'Guest'}
+  const {playerId: guest} = store.joinRoom(room.roomCode, user, room.roomId)
+  store.startGame(room.roomId)
+  return {room, user, guest}
+}
+
+it('expires each capture separately and does not reset the deadline on broadcasts', () => {
+  const {room, guest} = timedRoom()
+  store.finishAnswering(room.roomId)
+  room.turnQueue = [room.hostPlayerId, guest]
+  store.beginCapture(room.roomId)
+  emitState(room)
+  vi.advanceTimersByTime(9000)
+  emitState(room)
+  vi.advanceTimersByTime(999)
+  expect(room.activePlayerId).toBe(room.hostPlayerId)
+  vi.advanceTimersByTime(1)
+  expect(room.scores[room.hostPlayerId]).toBe(100)
+  expect(room.activePlayerId).toBe(guest)
+  expect(room.timerEndsAt).toBe(Date.now()+10000)
+  vi.advanceTimersByTime(10000)
+  expect(room.scores[guest]).toBe(100)
+  expect(room.phase).toBe('expansion-between')
+})
+
+it('chooses a legal attack after ten seconds and keeps twenty seconds for answers', () => {
+  const {room, guest} = timedRoom()
+  room.arena.forEach((cell,i) => { cell.ownerId = i ? room.hostPlayerId : guest })
+  room.turnQueue = []
+  room.phase = 'expansion-review'
+  store.beginCapture(room.roomId)
+  expect(room.phase).toBe('battle-select')
+  emitState(room)
+  vi.advanceTimersByTime(10000)
+  expect(room.phase).toBe('battle-approach')
+  expect(room.selectedAttack?.ownerId).toBe(guest)
+  vi.advanceTimersByTime(1700)
+  expect(room.timerEndsAt).toBe(Date.now()+20000)
+})
+
+it('returns control before bot submission without extending the question', () => {
+  const {room, user, guest} = timedRoom()
+  const end = room.timerEndsAt
+  store.markDisconnected(room.roomId)
+  emitState(room)
+  vi.advanceTimersByTime(300)
+  store.joinRoom(room.roomCode, user, 'back-'+room.roomId)
+  emitState(room)
+  vi.advanceTimersByTime(15000)
+  expect(room.answers[guest]).toBeUndefined()
+  expect(room.timerEndsAt).toBe(end)
+  store.submitAnswer(room.roomId, guest, 0)
+  expect(room.answers[guest]).toBe(0)
+})
+
+it('preserves a substitute answer and score under the original identity', () => {
+  const {room, user, guest} = timedRoom()
+  store.markDisconnected(room.roomId)
+  emitState(room)
+  vi.advanceTimersByTime(15000)
+  const answer = room.answers[guest]
+  expect(answer).toBeDefined()
+  expect(store.joinRoom(room.roomCode, user, 'returned-'+room.roomId).playerId).toBe(guest)
+  emitState(room)
+  store.submitAnswer(room.roomId, guest, answer ? 0 : 1)
+  expect(room.answers[guest]).toBe(answer)
+  expect(room.players).toHaveLength(2)
+  store.finishAnswering(room.roomId)
+  room.turnQueue = [guest]
+  store.beginCapture(room.roomId)
+  store.markDisconnected('returned-'+room.roomId)
+  emitState(room)
+  vi.advanceTimersByTime(1700)
+  expect(room.scores[guest]).toBe(100)
+  expect(room.phase).toBe('expansion-between')
+})

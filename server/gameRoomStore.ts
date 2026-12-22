@@ -1,3 +1,4 @@
+import { botNumericGuess, botQuizChoice, strategicTarget } from '../src/game/bots'
 import { leaders, qualifiers } from '../shared/tiebreak'
 import { lastCellWinner, territoryScores } from '../shared/territories'
 import { PACING } from '../shared/pacing'
@@ -239,6 +240,8 @@ export class GameRoomStore {
         existing.name = nickname
         existing.nickname = nickname
       }
+      // A preliminary HTTP lookup must not remove the substitute before socket join.
+      if (!socketId && room.status === 'playing') return {state: room, playerId: existing.id}
       existing.status = 'connected'
       existing.socketId = socketId
       existing.disconnectedAt = null
@@ -332,6 +335,34 @@ export class GameRoomStore {
     if (room.phase === 'battle-warmup') return this.finishBattleWarmup(room)
     if (room.phase === 'battle-number') return this.finishBattleNumber(room)
     return room
+  }
+
+  automaticMove(room: MultiplayerGameState) {
+    const id = room.activePlayerId
+    if (!id || !['expansion-capture', 'battle-select'].includes(room.phase)) return
+    const board = room.arena.map(cell => ({...cell, owner: cell.ownerId}))
+    const target = strategicTarget(board, new Set(room.availableHexes), id, 0.65)
+    if (!target) return
+    if (room.phase === 'battle-select') this.chooseAttack(room.roomId, id, target.row, target.col)
+    else this.selectHex(room.roomId, id, target.row, target.col)
+  }
+
+  pendingBots(room: MultiplayerGameState) {
+    const ids = ['expansion-capture', 'battle-select'].includes(room.phase)
+      ? [room.activePlayerId]
+      : ['expansion', 'battle-warmup', 'battle-number', 'tiebreak'].includes(room.phase)
+        ? expectedAnswerers(room).filter(id => room.answers[id] === undefined) : []
+    return room.players.filter(p => p.status === 'disconnected' && ids.includes(p.id))
+  }
+
+  playBot(room: MultiplayerGameState, id: string) {
+    if (!this.pendingBots(room).some(p => p.id === id)) return
+    if (['expansion-capture', 'battle-select'].includes(room.phase)) return this.automaticMove(room)
+    const correct = this.questionAnswers.get(room.roomId)
+    const q = room.currentQuestion
+    if (!q || correct === undefined || !room.timerEndsAt || Date.now() >= room.timerEndsAt) return
+    const answer = q.type === 'numeric' ? botNumericGuess(correct, 0.65) : botQuizChoice(correct, 0.65, q.options.length)
+    this.submitAnswer(room.roomId, id, answer)
   }
 
   selectHex(roomId: string, playerId: string, row: number, col: number): MultiplayerGameState {
@@ -499,7 +530,7 @@ export class GameRoomStore {
         room.phase = 'expansion-capture'
         room.activePlayerId = active
         room.availableHexes = available
-        room.timerEndsAt = null
+        room.timerEndsAt = Date.now() + PACING.selection
         return
       }
       room.turnQueue.shift()
@@ -513,7 +544,7 @@ export class GameRoomStore {
         return
       }
       room.phase = 'battle-select'
-      room.timerEndsAt = null
+      room.timerEndsAt = Date.now() + PACING.selection
       room.roundResult = null
       room.activePlayerId = attacker
       room.availableHexes = attackTargets(room.arena, attacker).map((cell) => cellKey(cell.row, cell.col))
@@ -676,7 +707,7 @@ export class GameRoomStore {
     if (!next) this.settleMatch(room)
     else {
       room.phase = 'battle-select'
-      room.timerEndsAt = null
+      room.timerEndsAt = Date.now() + PACING.selection
       room.roundResult = null
       room.activePlayerId = next
       room.availableHexes = attackTargets(room.arena, next).map(cell => cellKey(cell.row, cell.col))

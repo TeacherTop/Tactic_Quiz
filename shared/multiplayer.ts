@@ -93,6 +93,7 @@ export type MultiplayerGameState = {
 }
 
 export type ClientToServerEvents = {
+  clock_sync: (ack: (now: number) => void) => void
   join_room: (payload: MultiplayerAuthPayload & { roomCode: string }, ack: SocketAck<JoinRoomResponse>) => void
   room_settings_updated: (payload: { roomId: string; settings: MultiplayerRoomSettings }, ack: SocketAck<void>) => void
   game_started: (payload: { roomId: string }, ack: SocketAck<void>) => void
